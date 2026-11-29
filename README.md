@@ -85,7 +85,7 @@ remembered, and the sprite-sheet editor follows the app language.
 В папке **`Install`** лежит готовый установщик:
 
 ```
-Install\SpriteAnimStudio-Setup-0.4.10.exe
+Install\SpriteAnimStudio-Setup-0.4.11.exe
 ```
 
 1. Запустите его — права администратора не нужны, ставится в профиль пользователя.
@@ -97,7 +97,7 @@ Install\SpriteAnimStudio-Setup-0.4.10.exe
 The ready-to-use installer is in the **`Install`** folder:
 
 ```
-Install\SpriteAnimStudio-Setup-0.4.10.exe
+Install\SpriteAnimStudio-Setup-0.4.11.exe
 ```
 
 1. Run it — no administrator rights are needed, it installs into your user profile.
@@ -126,9 +126,9 @@ python desktop/build.py
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" desktop\SpriteAnimStudio.iss
 ```
 
-Результат — `desktop/dist/SpriteAnimStudio-Setup-0.4.10.exe`.
+Результат — `desktop/dist/SpriteAnimStudio-Setup-0.4.11.exe`.
 
-Output: `desktop/dist/SpriteAnimStudio-Setup-0.4.10.exe`.
+Output: `desktop/dist/SpriteAnimStudio-Setup-0.4.11.exe`.
 
 ---
 
@@ -185,8 +185,11 @@ Upscaled frames go to `upscaled/`.
 - **SpriteLoopTrim** — оставляет ровно один цикл или одно действие из клипа,
   убирает кадры-дубли.
 
-Скопируйте папку в `<ComfyUI>\custom_nodes\sprite_anim_nodes` и перезапустите
-ComfyUI. Подробности и параметры — в
+Программа **ставит их сама**: как только ComfyUI отвечает, пакет копируется в его
+`custom_nodes`, а ComfyUI, запущенный приложением, перезапускается. Состояние видно
+в **Настройки → ComfyUI → Ноды для анимации**; там же кнопки «⤓ Установить ноды»,
+«📁 Папка custom_nodes…» и «↻ Перезапустить ComfyUI» — на случай, если ComfyUI
+установлен отдельно или его папку не удалось найти. Подробности и параметры — в
 [comfy_nodes/sprite_anim_nodes/README.md](comfy_nodes/sprite_anim_nodes/README.md).
 
 The animation workflow needs two custom nodes, shipped in
@@ -197,8 +200,11 @@ The animation workflow needs two custom nodes, shipped in
 - **SpriteLoopTrim** — keeps exactly one loop or one action, drops duplicate
   frames.
 
-Copy the folder to `<ComfyUI>\custom_nodes\sprite_anim_nodes` and restart
-ComfyUI. Details are in
+The app **installs them by itself**: as soon as ComfyUI responds, the pack is copied
+into its `custom_nodes`, and a ComfyUI started by the app is restarted. The state is
+shown in **Settings → ComfyUI → Animation nodes**, with the “⤓ Install nodes”,
+“📁 custom_nodes folder…” and “↻ Restart ComfyUI” buttons for a separate ComfyUI
+install or when its folder cannot be found. Details are in
 [comfy_nodes/sprite_anim_nodes/README.md](comfy_nodes/sprite_anim_nodes/README.md).
 
 ---

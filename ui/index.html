@@ -1277,6 +1277,21 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
       <div class="hint">Если не указано — приложение ищет portable-сборку в своей папке, ярлык
         «Comfy Desktop» в меню «Пуск» и типовые места установки.</div>
 
+      <div class="set-sublabel" style="margin-top:12px">Ноды для анимации</div>
+      <div class="setup-line">
+        <span class="setup-chip" id="nodesState">проверяю…</span>
+        <span class="setup-path" id="nodesPath"></span>
+      </div>
+      <div class="inline" style="margin-top:10px">
+        <button class="chip" id="nodesInstall" type="button">⤓ Установить ноды</button>
+        <button class="chip" id="nodesPick" type="button">📁 Папка custom_nodes…</button>
+        <button class="chip" id="nodesRestart" type="button" hidden>↻ Перезапустить ComfyUI</button>
+      </div>
+      <div class="hint">Две ноды SpriteChromaKey и SpriteLoopTrim нужны воркфлоу анимации:
+        вырезают фон и оставляют один цикл. Ставятся сами, как только ComfyUI запустился;
+        кнопка нужна, если ComfyUI стоит отдельно или его папку не удалось найти.</div>
+      <div class="setup-note" id="nodesNote" hidden></div>
+
       <div class="setup-note" id="comfyNote" hidden></div>
     </div>
 
@@ -1833,13 +1848,14 @@ async function restoreJobs() {
 
 /* ---------- настройки ---------- */
 let setInfo = { output_dir: '', default_dir: '', models_dir: '', models_default: '',
-                agent_dir: '', agent_default: '' };
+                agent_dir: '', agent_default: '', nodes_dir: '' };
 let dirTarget = 'output_dir';
 
 const PATH_FIELDS = {
   output_dir: { input: '#setInput', def: 'default_dir', btn: 'setDefault', label: 'Папка сохранения' },
   models_dir: { input: '#modelsInput', def: 'models_default', btn: 'modelsDefault', label: 'Папка моделей' },
   agent_dir: { input: '#agentInput', def: 'agent_default', btn: 'agentDefault', label: 'Папка агента' },
+  nodes_dir: { input: '', def: 'nodes_dir', btn: '', label: 'Папка custom_nodes' },
 };
 
 function paintSettings(s) {
@@ -1847,6 +1863,7 @@ function paintSettings(s) {
     output_dir: s.output_dir || '', default_dir: s.default_dir || '',
     models_dir: s.models_dir || '', models_default: s.models_default || '',
     agent_dir: s.agent_dir || '', agent_default: s.agent_default || '',
+    nodes_dir: s.nodes_dir || '',
   };
   for (const [field, cfg] of Object.entries(PATH_FIELDS)) {
     const el = $(cfg.input);
@@ -2202,7 +2219,8 @@ function applyField(field) {
 
 for (const field of Object.keys(PATH_FIELDS)) {
   const cfg = PATH_FIELDS[field];
-  const el = $(cfg.input);
+  const el = cfg.input ? $(cfg.input) : null;
+  if (!el) continue;                 // nodes_dir выбирается только кнопкой
   el.onkeydown = e => {
     if (e.key === 'Enter') { e.preventDefault(); applyField(field); }
   };
@@ -2340,6 +2358,37 @@ function renderSetup() {
   if (comfyCmdIn && document.activeElement !== comfyCmdIn) comfyCmdIn.value = d.comfy.cmd || '';
   S.comfyCmd = d.comfy.cmd || S.comfyCmd;
   S.comfyAuto = !!d.comfy.auto;
+
+  const nd = d.nodes || {};
+  const nodesChip = $('#nodesState');
+  if (nodesChip) {
+    const text = nd.state === 'ok' ? 'ноды на месте'
+      : nd.state === 'partial' ? 'нужен перезапуск ComfyUI'
+        : nd.state === 'missing' ? 'нод нет' : 'проверю при запуске ComfyUI';
+    nodesChip.textContent = text;
+    nodesChip.className = 'setup-chip ' + (nd.state === 'ok' ? 'ok'
+      : (nd.state === 'missing' || nd.state === 'partial') ? 'warn' : '');
+    const path = $('#nodesPath');
+    if (path) {
+      path.textContent = nd.dir || 'папка custom_nodes не найдена';
+      path.title = nd.dir || '';
+    }
+    const restart = $('#nodesRestart');
+    if (restart) {
+      restart.hidden = !(nd.state === 'partial' && nd.online
+        && (d.comfy.owned || d.comfy.portable));
+    }
+    const note = $('#nodesNote');
+    if (note) {
+      const wm = nd.workflow_missing || [];
+      note.hidden = !wm.length;
+      note.textContent = wm.length
+        ? `ComfyUI не знает ноды воркфлоу: ${wm.join(', ')} — обновите ComfyUI `
+          + '(Настройки → «Скачать и установить»).'
+        : '';
+    }
+  }
+
   $('#setupTotal').innerHTML = 'Всего моделей: <b>' + fmtBytes(d.total_size) + '</b>'
     + (d.models_root ? ' · папка моделей: ' + esc(d.models_root) : '')
     + ' · агент: ' + esc(d.agent_dir);
@@ -2540,6 +2589,46 @@ $('#comfyInstall').onclick = async () => {
   pollSetup(true);
 };
 $('#setupRefresh').onclick = loadSetup;
+$('#nodesPick').onclick = () => openDirPicker('nodes_dir');
+$('#nodesInstall').onclick = async () => {
+  const btn = $('#nodesInstall');
+  const was = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'устанавливаю…';
+  try {
+    const r = await fetch('/api/setup/nodes/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ restart: true }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || 'не удалось установить ноды');
+    if (j.restarted) toast('Ноды установлены — ComfyUI перезапущен', 'ok');
+    else if (j.manual) toast('Ноды установлены — перезапустите ComfyUI', 'ok');
+    else toast('Ноды установлены', 'ok');
+    await loadSetup();
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+  btn.disabled = false;
+  btn.textContent = was;
+};
+$('#nodesRestart').onclick = async () => {
+  const btn = $('#nodesRestart');
+  const was = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'перезапускаю…';
+  try {
+    const r = await fetch('/api/comfy/restart', { method: 'POST' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'не удалось перезапустить ComfyUI');
+    toast(j.online ? 'ComfyUI перезапущен' : 'ComfyUI ещё запускается', 'ok');
+    await loadSetup();
+  } catch (e) {
+    toast(e.message, 'bad');
+  }
+  btn.disabled = false;
+  btn.textContent = was;
+};
 $('#comfyRun').onclick = async () => {
   await comfyStartFlow();
 };
@@ -2572,10 +2661,13 @@ async function checkSetupReady() {
     paintMics();
     // голосовой ввод необязателен — его отсутствие не считаем проблемой
     const missing = (d.groups || []).filter(g => g.enabled && g.id !== 'voice' && g.state !== 'ok');
-    const bad = !d.comfy.online || missing.length > 0;
+    const names = missing.map(g => g.title);
+    // Ноды анимации — не модель, но без них вкладка «Анимация» не работает.
+    const nd = d.nodes || {};
+    if (nd.state === 'missing' || nd.state === 'partial') names.push('Ноды для анимации');
+    const bad = !d.comfy.online || names.length > 0;
     $('#setBtn').classList.toggle('attention', bad);
-    if (missing.length) {
-      const names = missing.map(g => g.title);
+    if (names.length) {
       toast('Не хватает: ' + names.join(', ') + ' — откройте «Настройки»', 'bad');
     }
   } catch { }

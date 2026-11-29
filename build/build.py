@@ -22,6 +22,7 @@ DATA = [
     ("ui", "ui"),
     ("assets", "assets"),
     ("workflows", "workflows"),
+    ("comfy_nodes", "comfy_nodes"),
     ("skills", "skills"),
     ("prompts", "prompts"),
     ("voice/py", "voice/py"),

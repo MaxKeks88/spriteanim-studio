@@ -63,6 +63,10 @@ def _load_settings():
                 _settings["comfy_auto"] = True
             if data.get("comfy_cmd"):
                 _settings["comfy_cmd"] = str(data["comfy_cmd"])
+            if data.get("nodes_dir"):
+                _settings["nodes_dir"] = str(data["nodes_dir"])
+            if data.get("nodes_dir_auto"):
+                _settings["nodes_dir_auto"] = str(data["nodes_dir_auto"])
             if data.get("comfy_cmdline"):
                 _settings["comfy_cmdline"] = str(data["comfy_cmdline"])
             if data.get("comfy_cwd"):
@@ -190,6 +194,8 @@ def settings_info() -> dict:
         "output_dir": str(output_dir()), "default_dir": str(OUTPUT_DIR),
         "models_dir": models_dir(), "models_default": default_models_dir(),
         "agent_dir": str(agent_home()), "agent_default": default_agent_dir(),
+        "nodes_dir": str(_settings.get("nodes_dir")
+                         or _settings.get("nodes_dir_auto") or ""),
         "theme": _settings.get("theme") or "studio", "themes": list(THEMES),
         "lang": _settings.get("lang") or "", "langs": list(LANGS),
         "comfy_auto": bool(_settings.get("comfy_auto")),
@@ -201,7 +207,7 @@ def settings_info() -> dict:
 
 
 # ------------------------------------------------------- обновления
-APP_VERSION = "0.4.10"
+APP_VERSION = "0.4.11"
 GITHUB_REPO = "MaxKeks88/spriteanim-studio"
 UPDATE_CACHE_TTL = 600
 UPDATE_DIR = ROOT / ".cache" / "update"
@@ -356,6 +362,16 @@ def apply_settings(payload: dict) -> dict:
             else:
                 _settings["agent_dir"] = str(_check_dir(raw, "агента", ("models", "llama.cpp")))
             _agent_home_cache.clear()
+            changed = True
+        if "nodes_dir" in payload:
+            raw = str(payload.get("nodes_dir") or "").strip()
+            if not raw:
+                _settings.pop("nodes_dir", None)
+            else:
+                p = Path(raw).expanduser()
+                if not p.is_absolute() or not p.is_dir():
+                    raise ValueError("папка custom_nodes не найдена")
+                _settings["nodes_dir"] = str(p)
             changed = True
         if "comfy_auto" in payload:
             _settings["comfy_auto"] = bool(payload.get("comfy_auto"))
@@ -514,6 +530,47 @@ def comfy_json(path: str, payload=None, timeout: float = 60.0):
     return _http_json(COMFY + path, payload, timeout)
 
 
+def _comfy_reject(exc: urllib.error.HTTPError) -> str:
+    """Понятный текст отказа ComfyUI (400) вместо «HTTP Error 400: Bad Request»."""
+    try:
+        raw = exc.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        raw = ""
+    data = None
+    try:
+        data = json.loads(raw) if raw else None
+    except Exception:  # noqa: BLE001
+        data = None
+    detail = ""
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict):
+            detail = str(err.get("message") or err.get("type") or "")
+            extra = str(err.get("details") or "")
+            if extra:
+                detail = (detail + ": " if detail else "") + extra
+        elif err:
+            detail = str(err)
+        problems: list[str] = []
+        nodes = data.get("node_errors") or {}
+        if isinstance(nodes, dict):
+            for node_id, info in nodes.items():
+                if not isinstance(info, dict):
+                    continue
+                cls = str(info.get("class_type") or "")
+                for item in info.get("errors") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    msg = str(item.get("message") or item.get("type") or "")
+                    if msg:
+                        problems.append(f"#{node_id} {cls}: {msg}".strip())
+        if problems:
+            detail = (detail + " — " if detail else "") + "; ".join(problems)
+    if not detail:
+        detail = " ".join(raw.split())[:400] or str(exc)
+    return detail
+
+
 def object_info(force: bool = False) -> dict:
     if not force and _obj_cache["data"] and time.time() - _obj_cache["t"] < 120:
         return _obj_cache["data"]
@@ -522,15 +579,25 @@ def object_info(force: bool = False) -> dict:
     return data
 
 
+def _nodes_online_hook() -> None:
+    """ComfyUI ответил впервые/после перезапуска — в фоне ставим наши ноды."""
+    if _nodes_state.get("busy"):
+        return
+    if time.time() - float(_nodes_state.get("tried") or 0) < 20:
+        return
+    threading.Thread(target=nodes_auto_install, daemon=True, name="nodes-auto").start()
+
+
 def comfy_online() -> bool:
     global _folder_paths_t
     try:
         comfy_json("/system_stats", timeout=3)
-        if _comfy_seen["online"] is False:
+        if _comfy_seen["online"] is not True:
             # ComfyUI поднялся позже приложения — старый кэш моделей уже неверен.
             _obj_cache.update(t=0.0, data={})
             _folder_paths_cache.clear()
             _folder_paths_t = 0.0
+            _nodes_online_hook()
         _comfy_seen["online"] = True
         return True
     except Exception:
@@ -765,6 +832,80 @@ def comfy_stop() -> dict:
             return {"ok": True}
         time.sleep(0.5)
     return {"ok": True, "warning": "процесс завершается"}
+
+
+def _portable_comfy_pids() -> list[int]:
+    """Процессы ComfyUI из нашей portable-папки (даже если запускали её руками)."""
+    if os.name != "nt":
+        return []
+    base = comfy_portable_dir()
+    try:
+        if not base.is_dir():
+            return []
+    except OSError:
+        return []
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+          "Where-Object { $_.CommandLine -match 'ComfyUI\\\\main\\.py' } | "
+          "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                             capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=20, creationflags=0x08000000)
+        raw = (out.stdout or "").strip()
+        if not raw:
+            return []
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = [data]
+    except Exception:  # noqa: BLE001
+        return []
+    root = str(base).lower()
+    pids: list[int] = []
+    for item in data if isinstance(data, list) else []:
+        exe = str((item or {}).get("ExecutablePath") or "").lower()
+        pid = int((item or {}).get("ProcessId") or 0)
+        if pid and exe.startswith(root):
+            pids.append(pid)
+    return pids
+
+
+def can_restart_comfy() -> bool:
+    """Можем ли перезапустить ComfyUI сами: он наш или это наша portable-сборка."""
+    if not comfy_online():
+        return True
+    return bool(comfy_owned().get("owned") or _portable_comfy_pids())
+
+
+def comfy_restart(wait: float = 180.0) -> dict:
+    """Перезапускает ComfyUI (нужно после установки нод)."""
+    if comfy_online():
+        if comfy_owned().get("owned"):
+            comfy_stop()
+        else:
+            pids = _portable_comfy_pids()
+            if not pids:
+                raise RuntimeError("ComfyUI запущен не приложением — перезапустите его вручную")
+            for pid in pids:
+                try:
+                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                   capture_output=True, timeout=25,
+                                   creationflags=0x08000000)
+                except Exception as exc:  # noqa: BLE001
+                    raise RuntimeError(f"не удалось остановить ComfyUI: {exc}") from exc
+            deadline = time.time() + 15
+            while time.time() < deadline and comfy_online():
+                time.sleep(0.5)
+        comfy_start()
+    else:
+        comfy_start()
+    deadline = time.time() + max(15.0, wait)
+    while time.time() < deadline:
+        if comfy_online():
+            _obj_cache.update(t=0.0, data={})
+            _folder_paths_cache.clear()
+            return {"ok": True, "online": True}
+        time.sleep(2)
+    return {"ok": True, "online": False, "warning": "ComfyUI ещё запускается"}
 
 
 # ------------------------------------------------- активные задания (очередь)
@@ -1721,9 +1862,12 @@ def _upscale_worker(job_id: str, files: list[Path], factor: int,
             blob = path.read_bytes()
             uploaded = upload_image(f"up_{run}_{i:05d}.png", blob)
             graph = _upscale_graph(uploaded, model, factor, run)
-            res = comfy_json("/prompt", {"prompt": graph, "client_id": uuid.uuid4().hex,
-                                         "extra_data": {"preview_method": "latent2rgb"}},
-                             timeout=60)
+            try:
+                res = comfy_json("/prompt", {"prompt": graph, "client_id": uuid.uuid4().hex,
+                                             "extra_data": {"preview_method": "latent2rgb"}},
+                                 timeout=60)
+            except urllib.error.HTTPError as exc:
+                raise RuntimeError("ComfyUI отклонил апскейл: " + _comfy_reject(exc)) from exc
             pid = str(res.get("prompt_id") or "")
             if res.get("error") or not pid:
                 raise RuntimeError(str(res.get("error") or "ComfyUI не принял задание"))
@@ -2095,6 +2239,295 @@ def comfy_folder_paths(force: bool = False) -> dict:
     return _folder_paths_cache
 
 
+# ------------------------------------------------- ноды ComfyUI (наш пакет)
+# Воркфлоу анимации использует две собственные ноды (SpriteChromaKey и
+# SpriteLoopTrim). Раньше их надо было копировать в custom_nodes руками, а в
+# собранную версию папка comfy_nodes вообще не попадала — на первой установке
+# анимация падала с «Node type not found». Теперь пакет едет с программой и
+# ставится сам, как только ComfyUI становится доступен.
+NODES_PKG = "sprite_anim_nodes"
+NODES_CLASSES = ("SpriteChromaKey", "SpriteLoopTrim")
+_nodes_state: dict = {"busy": False, "tried": 0.0, "error": ""}
+_nodes_lock = threading.Lock()
+
+
+def nodes_source_dir() -> Path | None:
+    """Где лежит пакет в самой программе (в собранной — внутри _internal)."""
+    for base in (DATA, ROOT):
+        p = base / "comfy_nodes" / NODES_PKG
+        if (p / "__init__.py").is_file():
+            return p
+    return None
+
+
+def _custom_nodes_candidates(fetch_paths: bool = True) -> list[Path]:
+    """Возможные папки custom_nodes: настройка, ответ ComfyUI, portable, команда."""
+    out: list[Path] = []
+
+    def add(value) -> None:
+        raw = str(value or "").strip()
+        if not raw:
+            return
+        p = Path(raw)
+        if p not in out:
+            out.append(p)
+
+    # Явный выбор пользователя — всегда первый.
+    add(_settings.get("nodes_dir"))
+    try:
+        # Без запущенного ComfyUI не ждём /internal/folder_paths: хватает кэша.
+        paths = comfy_folder_paths() if (fetch_paths or _folder_paths_cache) else {}
+    except Exception:  # noqa: BLE001
+        paths = {}
+    if isinstance(paths, dict):
+        for key, roots in paths.items():
+            if "custom_nodes" not in str(key):
+                continue
+            if isinstance(roots, str):
+                add(roots)
+            else:
+                for root in roots or []:
+                    add(root)
+    base = comfy_portable_dir()
+    try:
+        if base.is_dir():
+            add(base / "ComfyUI" / "custom_nodes")
+            for p in base.glob("*/custom_nodes"):
+                add(p)
+    except OSError:
+        pass
+    cmdline = str(_settings.get("comfy_cmdline") or "")
+    if cmdline:
+        cwd = Path(_settings.get("comfy_cwd") or "")
+        for cand in (cwd, cwd / "ComfyUI"):
+            try:
+                if (cand / "main.py").is_file():
+                    add(cand / "custom_nodes")
+            except OSError:
+                pass
+    # Найденную автоматически папку помним, но она не важнее запущенного ComfyUI.
+    add(_settings.get("nodes_dir_auto"))
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        add(Path(appdata) / "ComfyUI" / "custom_nodes")
+    return out
+
+
+def nodes_target_dir(fetch_paths: bool = True) -> Path | None:
+    """Существующая папка custom_nodes; найденную запоминаем в настройках."""
+    for p in _custom_nodes_candidates(fetch_paths):
+        try:
+            if not p.is_dir():
+                continue
+        except OSError:
+            continue
+        if str(_settings.get("nodes_dir_auto") or "") != str(p):
+            with _settings_lock:
+                _settings["nodes_dir_auto"] = str(p)
+                _save_settings()
+        return p
+    return None
+
+
+def nodes_on_disk(target: Path | None) -> bool:
+    if target is None:
+        return False
+    return (target / NODES_PKG / "__init__.py").is_file()
+
+
+def nodes_registered(info: dict | None = None) -> list[str]:
+    info = info if info is not None else object_info()
+    return [c for c in NODES_CLASSES if c in info]
+
+
+_wf_types_cache: dict = {"t": 0.0, "types": []}
+
+
+def workflow_node_types() -> list[str]:
+    """Все типы нод из наших воркфлоу (без заметок)."""
+    now = time.time()
+    if _wf_types_cache["types"] and now - float(_wf_types_cache["t"]) < 300:
+        return list(_wf_types_cache["types"])
+    types: set[str] = set()
+    for path in sorted(WF_DIR.glob("*.json")):
+        try:
+            wf = json.loads(path.read_text("utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        for node in wf.get("nodes") or []:
+            cls = str(node.get("type") or "")
+            if cls and cls not in ("Note", "MarkdownNote"):
+                types.add(cls)
+    _wf_types_cache.update(t=now, types=sorted(types))
+    return sorted(types)
+
+
+def nodes_status() -> dict:
+    """Что с нашими нодами: стоят ли файлы и видит ли их запущенный ComfyUI."""
+    online = comfy_online()
+    src = nodes_source_dir()
+    target = nodes_target_dir(fetch_paths=online)
+    on_disk = nodes_on_disk(target)
+    info: dict = {}
+    if online:
+        try:
+            info = object_info()
+        except Exception:  # noqa: BLE001 — ComfyUI мог не ответить
+            info = {}
+    present = [c for c in NODES_CLASSES if c in info]
+    # Ноды самого ComfyUI: если их нет, он старше, чем нужно воркфлоу.
+    workflow_missing = ([t for t in workflow_node_types()
+                         if t not in info and t not in NODES_CLASSES] if online else [])
+    missing = [c for c in NODES_CLASSES if c not in present]
+    if not online:
+        # Без ComfyUI проверить регистрацию нельзя: если файлы на месте — не шумим.
+        state = "ok" if on_disk else "unknown"
+    elif not missing:
+        state = "ok"
+    elif on_disk:
+        state = "partial"          # файлы есть, но ComfyUI их ещё не загрузил
+    else:
+        state = "missing"
+    return {
+        "state": state,
+        "online": online,
+        "present": present,
+        "missing": missing,
+        "workflow_missing": workflow_missing,
+        "classes": list(NODES_CLASSES),
+        "installed": on_disk,
+        "dir": str(target) if target else "",
+        "target": str(target / NODES_PKG) if target else "",
+        "source": str(src) if src else "",
+        "error": str(_nodes_state.get("error") or ""),
+    }
+
+
+def _copy_nodes_pack(target: Path) -> Path:
+    """Копирует пакет нод в указанную папку custom_nodes."""
+    src = nodes_source_dir()
+    if src is None:
+        raise RuntimeError("в программе нет папки comfy_nodes — переустановите программу")
+    dest = target / NODES_PKG
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in src.iterdir():
+            if f.is_file():
+                shutil.copy2(f, dest / f.name)
+        for cache in dest.rglob("__pycache__"):
+            shutil.rmtree(cache, ignore_errors=True)
+    except OSError as exc:
+        raise RuntimeError(f"не удалось записать ноды в {dest}: {exc}") from exc
+    print(f"[nodes] {src.name} -> {dest}")
+    return dest
+
+
+def install_nodes(restart: bool = True) -> dict:
+    """Копирует пакет в custom_nodes ComfyUI и при возможности перезапускает его."""
+    target = nodes_target_dir(fetch_paths=comfy_online())
+    if target is None:
+        raise RuntimeError("не нашёл папку custom_nodes ComfyUI — укажите её в настройках")
+    dest = _copy_nodes_pack(target)
+    _obj_cache.update(t=0.0, data={})
+    result = {"ok": True, "dir": str(dest), "restarted": False, "manual": False}
+    if comfy_online():
+        if restart and can_restart_comfy() and not _comfy_queue_busy():
+            try:
+                result.update(comfy_restart())
+                result["restarted"] = bool(result.get("online"))
+            except RuntimeError as exc:
+                result["restart_error"] = str(exc)
+        result["manual"] = not result["restarted"]
+    return result
+
+
+def _comfy_queue_busy() -> bool:
+    """Есть ли работа в ComfyUI: перезапускать его в этот момент нельзя."""
+    try:
+        q = comfy_json("/queue", timeout=5)
+    except Exception:  # noqa: BLE001 — не знаем, значит не трогаем
+        return True
+    return bool((q.get("queue_running") or []) or (q.get("queue_pending") or []))
+
+
+def _same_nodes_pack(src: Path, dest: Path) -> bool:
+    """Уже лежит ровно эта версия пакета?"""
+    if not dest.is_dir():
+        return False
+    for f in src.iterdir():
+        if not f.is_file():
+            continue
+        other = dest / f.name
+        try:
+            if not other.is_file() or other.read_bytes() != f.read_bytes():
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def nodes_boot() -> None:
+    """Старт приложения: кладём ноды заранее, пока ComfyUI ещё не запущен.
+
+    Так первый запуск ComfyUI сразу поднимается с нодами, без перезапуска.
+    """
+    time.sleep(1.0)
+    if comfy_online():
+        return                          # работающий ComfyUI обработает онлайн-хук
+    src = nodes_source_dir()
+    if src is None:
+        return
+    target = nodes_target_dir(fetch_paths=False)
+    if target is None:
+        return
+    if _same_nodes_pack(src, target / NODES_PKG):
+        return
+    try:
+        _copy_nodes_pack(target)
+        _obj_cache.update(t=0.0, data={})
+    except Exception as exc:  # noqa: BLE001
+        print(f"[nodes] при старте: {type(exc).__name__}: {exc}")
+
+
+def nodes_auto_install() -> dict:
+    """Фоновая автоустановка: как только ComfyUI поднялся, ноды должны быть на месте."""
+    with _nodes_lock:
+        if _nodes_state.get("busy"):
+            return {"ok": False, "skipped": "busy"}
+        _nodes_state["busy"] = True
+        _nodes_state["tried"] = time.time()
+    try:
+        info = object_info(force=True)
+        if all(c in info for c in NODES_CLASSES):
+            _nodes_state["error"] = ""
+            return {"ok": True, "already": True}
+        result = install_nodes(restart=True)
+        _nodes_state["error"] = ""
+        print(f"[nodes] автоустановка: {result}")
+        return result
+    except Exception as exc:  # noqa: BLE001
+        _nodes_state["error"] = str(exc)
+        print(f"[nodes] автоустановка не удалась: {type(exc).__name__}: {exc}")
+        return {"ok": False, "error": str(exc)}
+    finally:
+        with _nodes_lock:
+            _nodes_state["busy"] = False
+
+
+def nodes_available() -> tuple[bool, str]:
+    """Готовы ли ноды для запуска анимации; второй элемент — причина."""
+    status = nodes_status()
+    if not status["online"]:
+        return False, "ComfyUI не запущен — запустите его (Настройки → ComfyUI)"
+    if status["state"] == "ok":
+        return True, ""
+    if status["state"] == "partial":
+        return False, ("ноды анимации установлены, но ComfyUI их ещё не видит — "
+                       "перезапустите ComfyUI (Настройки → ComfyUI)")
+    return False, ("не установлены ноды анимации SpriteChromaKey и SpriteLoopTrim — "
+                   "откройте Настройки → ComfyUI → «Установить ноды»")
+
+
 def find_model_file(folder: str, name: str) -> Path | None:
     roots = []
     custom = (_settings.get("models_dir") or "").strip()
@@ -2216,6 +2649,7 @@ def setup_status() -> dict:
         },
         "models_root": models_root,
         "agent_dir": str(agent_home()),
+        "nodes": nodes_status(),
         "groups": groups,
         "total_size": sum(g["size"] for g in groups if g.get("enabled")),
         "install": setup_progress(),
@@ -2594,6 +3028,16 @@ def _comfy_install_worker() -> None:
         subprocess.run(["tar", "-xf", str(dest), "-C", str(target)], check=True,
                        creationflags=0x08000000 if os.name == "nt" else 0)
         dest.unlink(missing_ok=True)
+        # Ноды анимации кладём сразу в свежую сборку: первый же запуск ComfyUI
+        # поднимется с ними, перезапуск не понадобится.
+        try:
+            fresh = comfy_portable_dir() / "ComfyUI" / "custom_nodes"
+            if fresh.is_dir():
+                _copy_nodes_pack(fresh)
+            else:
+                install_nodes(restart=False)
+        except Exception as exc:  # noqa: BLE001 — ноды поставим при первом запуске ComfyUI
+            print(f"[nodes] после распаковки ComfyUI: {type(exc).__name__}: {exc}")
         _set_progress(active=False, kind="comfy", phase="done",
                       message="ComfyUI распакован", done=0, total=0, speed=0.0)
     except Exception as exc:  # noqa: BLE001
@@ -3828,6 +4272,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(comfy_install())
                 except RuntimeError as exc:
                     return self._bad(str(exc), 422)
+            if u.path == "/api/setup/nodes/install":
+                try:
+                    body = self._body()
+                except Exception:  # noqa: BLE001 — тело не обязательно
+                    body = {}
+                try:
+                    return self._json(install_nodes(restart=body.get("restart", True) is not False))
+                except RuntimeError as exc:
+                    return self._bad(str(exc), 422)
             if u.path == "/api/setup/comfy/run":
                 try:
                     return self._json(comfy_run_portable())
@@ -3841,6 +4294,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/comfy/stop":
                 try:
                     return self._json(comfy_stop())
+                except RuntimeError as exc:
+                    return self._bad(str(exc), 409)
+            if u.path == "/api/comfy/restart":
+                try:
+                    return self._json(comfy_restart())
                 except RuntimeError as exc:
                     return self._bad(str(exc), 409)
             if u.path == "/api/firewall/open":
@@ -3991,6 +4449,9 @@ class Handler(BaseHTTPRequestHandler):
         image = body.get("image") or {}
         if not image.get("data"):
             return self._bad("нужна картинка персонажа", 422)
+        ready, why = nodes_available()
+        if not ready:
+            return self._bad(why, 422)
 
         run = _run_id()
         blob = base64.b64decode(image["data"].split(",")[-1])
@@ -4005,10 +4466,14 @@ class Handler(BaseHTTPRequestHandler):
                                "graph": graph, **extra})
 
         cid = uuid.uuid4().hex
-        res = comfy_json("/prompt", {"prompt": graph, "client_id": cid,
-                                     "extra_data": {"preview_method": "latent2rgb"}}, timeout=60)
+        try:
+            res = comfy_json("/prompt", {"prompt": graph, "client_id": cid,
+                                         "extra_data": {"preview_method": "latent2rgb"}}, timeout=60)
+        except urllib.error.HTTPError as exc:
+            return self._bad("ComfyUI отклонил задание: " + _comfy_reject(exc), 422)
         if res.get("error"):
-            return self._bad(str(res.get("error")) + " " + json.dumps(res.get("node_errors") or {}, ensure_ascii=False), 422)
+            return self._bad("ComfyUI отклонил задание: " + str(res.get("error")) + " "
+                             + json.dumps(res.get("node_errors") or {}, ensure_ascii=False), 422)
         start_progress(str(res.get("prompt_id") or ""), cid, graph)
         h3 = next(v for v in graph.values() if v["class_type"] == "MiniMaxH3ImageToVideo")["inputs"]
         seed = next((v["inputs"].get("noise_seed") for v in graph.values()
@@ -4052,10 +4517,13 @@ class Handler(BaseHTTPRequestHandler):
         seed = int(body.get("seed") or 0) or random.randrange(1, 2 ** 50)
         graph = build_bg_graph(uploaded, prompt, resolution, seed, run, models)
         cid = uuid.uuid4().hex
-        res = comfy_json("/prompt", {"prompt": graph, "client_id": cid,
-                                     "extra_data": {"preview_method": "latent2rgb"}}, timeout=60)
+        try:
+            res = comfy_json("/prompt", {"prompt": graph, "client_id": cid,
+                                         "extra_data": {"preview_method": "latent2rgb"}}, timeout=60)
+        except urllib.error.HTTPError as exc:
+            return self._bad("ComfyUI отклонил задание: " + _comfy_reject(exc), 422)
         if res.get("error"):
-            return self._bad(str(res.get("error")) + " "
+            return self._bad("ComfyUI отклонил задание: " + str(res.get("error")) + " "
                              + json.dumps(res.get("node_errors") or {}, ensure_ascii=False), 422)
         start_progress(str(res.get("prompt_id") or ""), cid, graph)
         jobs_add({"id": res.get("prompt_id"), "kind": "bg", "ts": time.time(),
@@ -4285,10 +4753,13 @@ class Handler(BaseHTTPRequestHandler):
                                   width, height, seed, steps, cfg, run,
                                   enhance, model.get("enhancer") or "", refs=ref_names)
         cid = uuid.uuid4().hex
-        res = comfy_json("/prompt", {"prompt": graph, "client_id": cid,
-                                     "extra_data": {"preview_method": "latent2rgb"}}, timeout=60)
+        try:
+            res = comfy_json("/prompt", {"prompt": graph, "client_id": cid,
+                                         "extra_data": {"preview_method": "latent2rgb"}}, timeout=60)
+        except urllib.error.HTTPError as exc:
+            return self._bad("ComfyUI отклонил задание: " + _comfy_reject(exc), 422)
         if res.get("error"):
-            return self._bad(str(res.get("error")) + " "
+            return self._bad("ComfyUI отклонил задание: " + str(res.get("error")) + " "
                              + json.dumps(res.get("node_errors") or {}, ensure_ascii=False), 422)
         start_progress(str(res.get("prompt_id") or ""), cid, graph)
         jobs_add({"id": res.get("prompt_id"), "kind": "img", "ts": time.time(),
@@ -4673,6 +5144,7 @@ def serve():
         threading.Thread(target=discovery_loop, args=(stop_discovery,),
                          daemon=True, name="discovery").start()
     print(f"ComfyUI         -> {COMFY}  ({'online' if comfy_online() else 'OFFLINE'})")
+    threading.Thread(target=nodes_boot, daemon=True, name="nodes-boot").start()
     if os.environ.get("SPRITE_NO_BROWSER") != "1":
         import webbrowser
 

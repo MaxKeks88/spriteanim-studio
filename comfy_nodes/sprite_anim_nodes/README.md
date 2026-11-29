@@ -8,7 +8,10 @@ workflow will not load in ComfyUI. No model downloads; everything runs on CPU.
 
 ## Установка / Install
 
-Скопируйте папку `sprite_anim_nodes` в каталог пользовательских нод ComfyUI:
+В SpriteAnim Studio ставить вручную не нужно: программа сама кладёт пакет в
+`custom_nodes`, как только ComfyUI отвечает (состояние и кнопка — «Настройки →
+ComfyUI → Ноды для анимации»). Если ноды нужны без приложения — скопируйте папку
+`sprite_anim_nodes` в каталог пользовательских нод ComfyUI:
 
 ```
 <ComfyUI>\custom_nodes\sprite_anim_nodes\
