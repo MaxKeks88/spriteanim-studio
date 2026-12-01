@@ -252,6 +252,18 @@ body.tab-img .wrap,body.tab-bg .wrap,body.tab-gen .wrap{display:flex;flex-direct
   .imgFeed{max-height:70vh;min-height:260px}
 }
 .imgCol{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0;overflow:auto;padding-right:2px}
+.sysmon{display:flex;flex-direction:column;gap:5px;flex:0 0 auto;max-height:380px;overflow:auto;
+  margin-top:auto;position:sticky;bottom:0;z-index:2;font-size:12.5px}
+.sysHead{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;margin-bottom:4px}
+.sysHead b{margin-left:auto;color:var(--text);font-weight:600}
+.sysDot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.sysDot.bad{background:var(--bad)}
+.sysRow{display:flex;justify-content:space-between;align-items:baseline;gap:10px;color:var(--muted);line-height:1.5}
+.sysRow b{color:var(--text);font-weight:600;text-align:right;white-space:nowrap}
+.sysBar{height:6px;border-radius:99px;background:var(--line2);overflow:hidden;margin:0 0 5px}
+.sysBar i{display:block;height:100%;width:0;border-radius:99px;background:var(--ok);transition:width .4s}
+.sysBar i.mid{background:var(--warn)}
+.sysBar i.hot{background:var(--bad)}
 .imgChat{min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .imgFeed{display:flex;flex-direction:column;gap:0;flex:1;min-height:0;overflow:auto;padding:2px 8px 2px 2px}
 .imgEmpty{margin:auto;max-width:920px;padding:40px 20px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.6;
@@ -347,6 +359,8 @@ body.tab-img .wrap,body.tab-bg .wrap,body.tab-gen .wrap{display:flex;flex-direct
 #imgPage .seg button small{font-size:10px}
 #bgPage .seg button{padding:8px 4px;font-size:12px}
 #bgPage .seg button small{font-size:9.5px}
+#bgPage .seg.split button{padding:13px 12px;font-size:13.5px}
+#bgPage .seg.split button small{font-size:10.5px;margin-top:3px}
 
 /* вкладки и встроенный редактор */
 .tabs{display:flex;gap:4px;padding:3px;border:1px solid var(--line2);border-radius:12px;background:var(--card)}
@@ -667,6 +681,7 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
             <div class="hint" id="imgRefHint"></div>
           </div>
         </div>
+        <div class="card sysmon"></div>
       </div>
 
       <div class="imgChat">
@@ -778,27 +793,27 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
               <button data-v="1536">1536<small>крупнее</small></button>
             </div>
             <div class="hint">Пропорции — из загруженной картинки; «Исходный» не меняет размер.</div>
-            <div class="inline" style="margin-top:10px">
-              <label class="inline" style="gap:7px;font-size:12.5px;color:var(--muted)"
-                     title="После удаления фона каждый объект сохраняется отдельным PNG; позиции — в objects.json">
-                <input type="checkbox" id="bgSplit" style="width:auto"> Несколько объектов — каждый в отдельный PNG
-              </label>
-              <label class="inline" style="gap:6px;font-size:12.5px;color:var(--muted);margin-left:10px"
-                     title="Поле вокруг объекта: плюс — прозрачный отступ, минус — обрезка внутрь объекта. Минус 1 или 2 px срезает края.">
-                поля
+            <div class="seg split" id="bgSplit" style="margin-top:10px">
+              <button type="button" data-v="1" aria-pressed="false">Несколько объектов<small>каждый в отдельный PNG</small></button>
+            </div>
+            <div class="inline" id="bgPadRow" style="margin-top:8px">
+              <label class="inline" style="gap:6px;font-size:12.5px;color:var(--muted)"
+                     title="Сколько срезать внутрь объекта (минус) или добавить прозрачного поля (плюс)">
+                обрезка
                 <select id="bgObjPad" style="width:auto;padding:5px 8px">
+                  <option value="-3">−3 px</option>
                   <option value="-2">−2 px</option>
-                  <option value="-1">−1 px</option>
+                  <option value="-1" selected>−1 px</option>
                   <option value="0">0 px</option>
-                  <option value="1" selected>1 px</option>
+                  <option value="1">1 px</option>
                   <option value="2">2 px</option>
                   <option value="4">4 px</option>
                 </select>
               </label>
             </div>
-            <div class="hint" id="bgSplitHint" hidden>Объекты ищутся по прозрачности; касающиеся друг друга станут одним объектом.</div>
           </div>
         </div>
+        <div class="card sysmon"></div>
       </div>
 
       <div class="imgChat">
@@ -844,6 +859,9 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
             <a class="side-btn" id="bgDl" href="#" download aria-disabled="true">⬇ PNG с прозрачностью</a>
             <button class="side-btn" id="bgToGen" type="button" disabled>→ В анимацию</button>
           </div>
+          <div class="inline" style="margin-top:8px">
+            <button class="chip" id="bgFolder" type="button" title="Куда сохранять PNG, объекты и ZIP: выбирается один раз, дальше файлы уходят туда же">📁 Папка: не выбрана</button>
+          </div>
           <div id="bgObjects" hidden></div>
           <div class="hint">Прозрачность настоящая (альфа-канал), без «белого фона»: такой PNG сразу годится и для генерации, и для редактора.</div>
         </div>
@@ -875,6 +893,7 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
             <div class="hint" id="nameHint">Можно по-русски — в имени папки станет латиницей.</div>
           </div>
         </div>
+        <div class="card sysmon"></div>
       </div>
 
       <div class="imgChat">
@@ -1146,6 +1165,7 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
         <h2><span class="n">3</span>Готовые листы</h2>
         <div class="upSheets" id="upSheets"></div>
       </div>
+      <div class="card sysmon"></div>
     </div>
 
     <div class="imgChat">
@@ -4223,7 +4243,74 @@ $('#toEditor').onclick = async () => {
 };
 
 /* ---------- вкладка «Убрать фон» (Qwen Image 2.1) ---------- */
-const B = { img: null, job: null, tick: null, res: 1024, result: '', url: '', out: null, split: false };
+const B = { img: null, job: null, tick: null, res: 0, result: '', url: '', out: null, split: false };
+
+/* ---------- монитор системы: движок, GPU, CPU, RAM, диск ---------- */
+const SYSMON = { timer: null };
+
+function sysGb(bytes) {
+  if (bytes == null) return '—';
+  return (bytes / 1024 ** 3).toFixed(1).replace('.', ',') + ' ГБ';
+}
+
+function sysBar(pct) {
+  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+  const cls = v >= 90 ? 'hot' : v >= 70 ? 'mid' : '';
+  return `<div class="sysBar"><i class="${cls}" style="width:${v}%"></i></div>`;
+}
+
+function paintSysmon(d) {
+  const eng = d.engine || {};
+  const gpu = d.gpu || {};
+  const cpu = Math.round((d.cpu || {}).load || 0);
+  const ram = d.ram || {};
+  const ramPct = ram.total ? ram.used * 100 / ram.total : 0;
+  const vramPct = gpu.vram_total ? (gpu.vram_used || 0) * 100 / gpu.vram_total : null;
+  const rows = [];
+  rows.push(`<div class="sysHead"><i class="sysDot ${eng.online ? '' : 'bad'}"></i>Движок<b>${eng.online ? 'подключён' : 'не подключён'}</b></div>`);
+  if (gpu.name) rows.push(`<div class="sysRow">Видеокарта<b>${esc(gpu.name)}</b></div>`);
+  if (gpu.load != null) {
+    rows.push(`<div class="sysRow">Нагрузка GPU<b>${Math.round(gpu.load)} %</b></div>`);
+    rows.push(sysBar(gpu.load));
+  }
+  if (gpu.vram_total) {
+    rows.push(`<div class="sysRow">Видеопамять<b>${sysGb(gpu.vram_used)} / ${sysGb(gpu.vram_total)}</b></div>`);
+    rows.push(sysBar(vramPct));
+  }
+  rows.push(`<div class="sysRow">Процессор<b>${cpu} %</b></div>`);
+  rows.push(sysBar(cpu));
+  if (ram.total) {
+    rows.push(`<div class="sysRow">Память (ОЗУ)<b>${sysGb(ram.used)} / ${sysGb(ram.total)}</b></div>`);
+    rows.push(sysBar(ramPct));
+  }
+  if (gpu.temp != null) rows.push(`<div class="sysRow">Температура GPU<b>${Math.round(gpu.temp)} °C</b></div>`);
+  if (gpu.power != null) {
+    rows.push(`<div class="sysRow">Питание GPU<b>${Math.round(gpu.power)} / ${Math.round(gpu.power_limit || 0)} Вт</b></div>`);
+  }
+  if (d.disk && d.disk.total) {
+    const freeGb = Math.round(d.disk.free / 1024 ** 3);
+    rows.push(`<div class="sysRow">Диск ${esc(d.disk.name || '')}<b><span>свободно</span> ${freeGb} ГБ</b></div>`);
+  }
+  const html = rows.join('');
+  document.querySelectorAll('.sysmon').forEach(el => { el.innerHTML = html; });
+}
+
+async function loadSysmon() {
+  if (document.hidden) return;
+  try {
+    const r = await fetch('/api/sysmon');
+    if (!r.ok) return;
+    paintSysmon(await r.json());
+  } catch { /* сервер занят — обновимся на следующем тике */ }
+}
+
+function startSysmon() {
+  if (SYSMON.timer) return;
+  loadSysmon();
+  SYSMON.timer = setInterval(loadSysmon, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadSysmon(); });
+}
+startSysmon();
 
 const bgPh = $('#bgDrop').innerHTML;
 
@@ -4297,9 +4384,16 @@ $('#bgRes').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   B.res = +b.dataset.v; paintBg();
 };
-$('#bgSplit').onchange = e => {
-  B.split = e.target.checked;
-  $('#bgSplitHint').hidden = !B.split;
+/* «Несколько объектов» — одна большая кнопка-переключатель: тусклая, когда выключена,
+   подгорает, когда включена (как кнопки размера рядом). */
+function paintSplit() {
+  const btn = document.querySelector('#bgSplit button');
+  const on = !!B.split;
+  if (btn) { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+}
+$('#bgSplit').onclick = () => {
+  B.split = !B.split;
+  paintSplit();
   if (B.split && B.url && B.out) splitBgObjects(B.url, B.out);
   else if (!B.split) { $('#bgObjects').hidden = true; $('#bgObjects').innerHTML = ''; }
 };
@@ -4311,7 +4405,6 @@ $('#bgPromptReset').onclick = () => { $('#bgPrompt').value = (S.bgInfo || {}).pr
 
 $('#bgGo').onclick = async () => {
   if (!B.img) { toast('Сначала загрузите картинку', 'bad'); return; }
-  B.split = $('#bgSplit').checked;
   $('#bgObjects').hidden = true;
   $('#bgObjects').innerHTML = '';
   B.job = { state: 'queued' };
@@ -4424,6 +4517,7 @@ function addBgResult(out, job) {
   const dl = msg.querySelector('a');
   dl.href = raw;
   dl.setAttribute('download', out.filename);
+  dl.onclick = e => { e.preventDefault(); saveUrl(raw, out.filename); };
   msg.querySelector('[data-a="zoom"]').onclick = () => zoomOpen(url);
   msg.querySelector('[data-a="gen"]').onclick = () => bgSendToGen(url);
 
@@ -4440,6 +4534,130 @@ function addBgResult(out, job) {
   return url;
 }
 
+/* ---------- сохранение: папка запоминается ----------
+   В Edge/Chrome, в котором работает студия, папку выбирают один раз: дальше PNG, объекты
+   и ZIP пишутся прямо в неё, без «Сохранить как» и поиска пути каждый раз. Где нет File
+   System Access API — обычное скачивание в «Загрузки», как раньше. */
+const SAVEDIR = { dir: null, loaded: false };
+
+function saveDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('spriteanim-save', 1);
+    r.onupgradeneeded = () => { try { r.result.createObjectStore('kv'); } catch (e) { /* уже есть */ } };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function saveDbGet(key) {
+  const db = await saveDb();
+  return new Promise((res, rej) => {
+    const q = db.transaction('kv', 'readonly').objectStore('kv').get(key);
+    q.onsuccess = () => res(q.result);
+    q.onerror = () => rej(q.error);
+  });
+}
+async function saveDbPut(key, value) {
+  const db = await saveDb();
+  return new Promise((res, rej) => {
+    const q = db.transaction('kv', 'readwrite').objectStore('kv').put(value, key);
+    q.onsuccess = () => res();
+    q.onerror = () => rej(q.error);
+  });
+}
+
+function paintSaveFolder() {
+  const btn = $('#bgFolder');
+  if (!btn) return;
+  btn.textContent = '📁 Папка: ' + (SAVEDIR.dir ? SAVEDIR.dir.name : 'не выбрана');
+  btn.classList.toggle('on', !!SAVEDIR.dir);
+}
+
+async function saveDir() {
+  if (!SAVEDIR.loaded) {
+    SAVEDIR.loaded = true;
+    try { SAVEDIR.dir = await saveDbGet('dir'); } catch (e) { SAVEDIR.dir = null; }
+    paintSaveFolder();
+  }
+  return SAVEDIR.dir;
+}
+
+async function saveDirPick() {
+  const dir = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
+  SAVEDIR.dir = dir;
+  SAVEDIR.loaded = true;
+  paintSaveFolder();
+  try { await saveDbPut('dir', dir); } catch (e) { /* запомним хотя бы на сессию */ }
+  return dir;
+}
+
+/* Свободное имя в папке: object-01.png → object-01-2.png, чужой файл не перезаписываем. */
+async function saveFreeName(dir, name) {
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  let target = name, n = 1;
+  for (;;) {
+    try { await dir.getFileHandle(target); } catch (e) { return target; }
+    n++;
+    target = `${base}-${n}${ext}`;
+  }
+}
+
+async function saveIntoDir(dir, name, blob) {
+  let perm = 'prompt';
+  try { perm = await dir.queryPermission({ mode: 'readwrite' }); } catch (e) { /* старый браузер */ }
+  if (perm !== 'granted') perm = await dir.requestPermission({ mode: 'readwrite' });
+  if (perm !== 'granted') throw new Error('браузер не дал доступ к папке');
+  const target = await saveFreeName(dir, name);
+  const fh = await dir.getFileHandle(target, { create: true });
+  const w = await fh.createWritable();
+  await w.write(blob);
+  await w.close();
+  return target;
+}
+
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  const u = URL.createObjectURL(blob);
+  a.href = u; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+
+async function saveBlob(blob, name) {
+  if (!window.showDirectoryPicker) { downloadBlob(blob, name); return; }
+  try {
+    let dir = await saveDir();
+    if (!dir) dir = await saveDirPick();
+    const saved = await saveIntoDir(dir, name, blob);
+    toast('Сохранено: ' + saved, 'ok');
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;   // закрыли выбор папки — ничего не сохраняем
+    downloadBlob(blob, name);
+    toast('В папку не вышло (' + (e.message || e.name) + ') — скачал в «Загрузки»', 'bad');
+  }
+}
+
+async function saveUrl(url, name) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    await saveBlob(await r.blob(), name);
+  } catch (e) {
+    toast('Не удалось сохранить: ' + e.message, 'bad');
+  }
+}
+
+$('#bgFolder').onclick = async () => {
+  try {
+    await saveDirPick();
+    toast('Файлы будут сохраняться в «' + SAVEDIR.dir.name + '»', 'ok');
+  } catch (e) {
+    if (e.name !== 'AbortError') toast('Папка: ' + e.message, 'bad');
+  }
+};
+saveDir().catch(() => {});   // вспомнить папку прошлой сессии
+
 /* Несколько объектов: компоненты связности по альфе, каждый — отдельный PNG.
    Позиции сохраняются в objects.json, чтобы платформы можно было расставить в уровне. */
 async function splitBgObjects(url, out) {
@@ -4447,6 +4665,7 @@ async function splitBgObjects(url, out) {
   box.hidden = false;
   box.innerHTML = '<div class="hint">Ищу объекты…</div>';
   let comps = [], W = 0, H = 0, cv = null;
+  let d = null, lab = null;   // пиксели кадра и номер объекта у каждого: по ним режется контур
   try {
     const im = await loadImage(url);
     W = im.naturalWidth; H = im.naturalHeight;
@@ -4454,18 +4673,22 @@ async function splitBgObjects(url, out) {
     cv.width = W; cv.height = H;
     const ctx = cv.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(im, 0, 0);
-    const d = ctx.getImageData(0, 0, W, H).data;
+    d = ctx.getImageData(0, 0, W, H).data;
     const n = W * H;
     const seen = new Uint8Array(n);
+    lab = new Int32Array(n);
     const stack = new Int32Array(n);
     const minArea = Math.max(120, Math.round(n * 0.0004));
+    let nextLabel = 0;
     for (let start = 0; start < n; start++) {
       if (seen[start] || d[start * 4 + 3] < 16) continue;
+      const id = ++nextLabel;
       let sp = 0;
       stack[sp++] = start; seen[start] = 1;
       let area = 0, minX = W, minY = H, maxX = -1, maxY = -1;
       while (sp) {
         const p = stack[--sp];
+        lab[p] = id;
         area++;
         const x = p % W, y = (p - x) / W;
         if (x < minX) minX = x;
@@ -4486,7 +4709,7 @@ async function splitBgObjects(url, out) {
           }
         }
       }
-      if (area >= minArea) comps.push({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, area });
+      if (area >= minArea) comps.push({ id, x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, area });
     }
   } catch (e) {
     box.innerHTML = '<div class="hint">Не удалось разделить: ' + esc(e.message) + '</div>';
@@ -4499,7 +4722,7 @@ async function splitBgObjects(url, out) {
   }
   const whole = comps.length === 1 && comps[0].area > W * H * 0.9;
   // Минус — обрезка внутрь объекта, плюс — прозрачное поле вокруг.
-  const PAD = Math.max(-4, Math.min(8, +((document.querySelector('#bgObjPad') || {}).value ?? 1)));
+  const PAD = Math.max(-4, Math.min(8, +((document.querySelector('#bgObjPad') || {}).value ?? -1)));
   const files = [], metaObjects = [];
   const list = document.createElement('div');
   list.className = 'bgObjList';
@@ -4510,7 +4733,21 @@ async function splitBgObjects(url, out) {
     const sh = Math.max(1, Math.min(H, c.y + c.h + PAD) - sy);
     const oc = document.createElement('canvas');
     oc.width = sw; oc.height = sh;
-    oc.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, sw, sh);
+    const octx = oc.getContext('2d');
+    // Только пиксели этого объекта: чужой предмет, попавший в тот же прямоугольник,
+    // остаётся прозрачным — обрезка по контуру, а не по рамке.
+    const part = octx.createImageData(sw, sh);
+    const pd = part.data;
+    for (let yy = 0; yy < sh; yy++) {
+      let lp = (sy + yy) * W + sx;
+      let di = yy * sw * 4;
+      for (let xx = 0; xx < sw; xx++, lp++, di += 4) {
+        if (lab[lp] !== c.id) continue;
+        const si = lp * 4;
+        pd[di] = d[si]; pd[di + 1] = d[si + 1]; pd[di + 2] = d[si + 2]; pd[di + 3] = d[si + 3];
+      }
+    }
+    octx.putImageData(part, 0, 0);
     const data = oc.toDataURL('image/png');
     const name = `object-${String(i + 1).padStart(2, '0')}.png`;
     files.push({ name, data });
@@ -4524,6 +4761,7 @@ async function splitBgObjects(url, out) {
     const a = document.createElement('a');
     a.className = 'chip'; a.download = name; a.href = data; a.textContent = '⬇';
     a.title = 'Скачать PNG';
+    a.onclick = e => { e.preventDefault(); saveUrl(data, name); };
     row.append(a);
     list.append(row);
   });
@@ -4547,11 +4785,7 @@ async function splitBgObjects(url, out) {
         throw new Error(m);
       }
       const blob = await r.blob();
-      const a = document.createElement('a');
-      const u = URL.createObjectURL(blob);
-      a.href = u; a.download = 'objects.zip';
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(u), 4000);
+      await saveBlob(blob, 'objects.zip');
     } catch (e) { toast('ZIP: ' + e.message, 'bad'); }
     zip.disabled = false;
   };
@@ -4571,6 +4805,12 @@ async function bgSendToGen(url) {
 }
 
 $('#bgToGen').onclick = () => { if (B.url) bgSendToGen(B.url); };
+/* «⬇ PNG с прозрачностью» и «⬇ PNG» в ленте пишут в запомненную папку, а не в «Загрузки». */
+$('#bgDl').onclick = e => {
+  e.preventDefault();
+  if ($('#bgDl').getAttribute('aria-disabled') !== 'false') return;
+  saveUrl($('#bgDl').href, $('#bgDl').getAttribute('download'));
+};
 
 /* ---------- просмотр с увеличением ---------- */
 const Z = { list: [], i: 0, scale: 0, video: false, drag: null };

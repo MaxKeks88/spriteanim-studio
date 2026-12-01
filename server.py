@@ -201,7 +201,7 @@ def settings_info() -> dict:
 
 
 # ------------------------------------------------------- обновления
-APP_VERSION = "0.4.10"
+APP_VERSION = "0.4.11"
 GITHUB_REPO = "MaxKeks88/spriteanim-studio"
 UPDATE_CACHE_TTL = 600
 UPDATE_DIR = ROOT / ".cache" / "update"
@@ -3024,10 +3024,10 @@ def _agent_alive(port: int, timeout: float = 1.5) -> bool:
         return False
 
 
-def free_ram_gb() -> float:
-    """Сколько физической памяти свободно, ГБ (Windows; иначе — «много»)."""
+def _mem_status() -> tuple[int, int]:
+    """(всего, свободно) физической памяти в байтах; (0, 0) вне Windows."""
     if os.name != "nt":
-        return 99.0
+        return 0, 0
     try:
         import ctypes
 
@@ -3041,9 +3041,15 @@ def free_ram_gb() -> float:
         st = MEMORYSTATUSEX()
         st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
         ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
-        return st.ullAvailPhys / 1024 ** 3
+        return int(st.ullTotalPhys), int(st.ullAvailPhys)
     except Exception:  # noqa: BLE001
-        return 99.0
+        return 0, 0
+
+
+def free_ram_gb() -> float:
+    """Сколько физической памяти свободно, ГБ (Windows; иначе — «много»)."""
+    total, avail = _mem_status()
+    return avail / 1024 ** 3 if total else 99.0
 
 
 def comfy_queue_empty() -> bool:
@@ -3053,6 +3059,122 @@ def comfy_queue_empty() -> bool:
         return not q.get("queue_running") and not q.get("queue_pending")
     except Exception:  # noqa: BLE001
         return False
+
+
+# ------------------------------------------------------- монитор системы
+_cpu_state = {"idle": 0, "total": 0, "load": 0.0}
+_sysmon_cache: dict = {"t": 0.0, "data": {}}
+_sysmon_lock = threading.Lock()
+
+
+def _cpu_load() -> float:
+    """Загрузка CPU в процентах: разница GetSystemTimes между вызовами."""
+    if os.name != "nt":
+        return 0.0
+    try:
+        import ctypes
+
+        class FILETIME(ctypes.Structure):
+            _fields_ = [("lo", ctypes.c_ulong), ("hi", ctypes.c_ulong)]
+
+        idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(
+                ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return _cpu_state["load"]
+
+        def val(ft):
+            return (ft.hi << 32) | ft.lo
+
+        i, t = val(idle), val(kernel) + val(user)
+        pi, pt = _cpu_state["idle"], _cpu_state["total"]
+        _cpu_state.update(idle=i, total=t)
+        if not pi or t <= pt:
+            return _cpu_state["load"]
+        di, dt = i - pi, t - pt
+        if dt <= 0:
+            return _cpu_state["load"]
+        _cpu_state["load"] = max(0.0, min(100.0, (dt - di) * 100.0 / dt))
+        return _cpu_state["load"]
+    except Exception:  # noqa: BLE001
+        return _cpu_state["load"]
+
+
+def _gpu_smi() -> dict:
+    """Загрузка/память/температура/питание GPU через nvidia-smi, если он есть."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        cand = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        exe = str(cand) if cand.is_file() else ""
+    if not exe:
+        return {}
+    fields = "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit"
+    try:
+        out = subprocess.run(
+            [exe, f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=6,
+            creationflags=0x08000000 if os.name == "nt" else 0).stdout
+        line = (out or "").strip().splitlines()[0]
+        p = [x.strip() for x in line.split(",")]
+
+        def num(s):
+            try:
+                return float(s)
+            except (TypeError, ValueError):
+                return None
+
+        used = num(p[2])
+        total = num(p[3])
+        return {"name": p[0], "load": num(p[1]),
+                "vram_used": used * 1024 ** 2 if used is not None else None,
+                "vram_total": total * 1024 ** 2 if total is not None else None,
+                "temp": num(p[4]), "power": num(p[5]), "power_limit": num(p[6])}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def system_monitor() -> dict:
+    """Снимок для панели индикаторов: движок, GPU, CPU, RAM, диск."""
+    now = time.time()
+    with _sysmon_lock:
+        if now - float(_sysmon_cache["t"] or 0) < 1.5:
+            return _sysmon_cache["data"]
+
+    gpu = _gpu_smi()
+    engine = {"online": False, "version": ""}
+    try:
+        st = comfy_json("/system_stats", timeout=3)
+        engine = {"online": True,
+                  "version": (st.get("system") or {}).get("comfyui_version") or ""}
+        dev = (st.get("devices") or [{}])[0]
+        if not gpu:
+            name = str(dev.get("name") or "")
+            if "NVIDIA " in name:
+                name = name.split("NVIDIA ", 1)[1].split(" :")[0].strip()
+            total = dev.get("vram_total") or None
+            free = dev.get("vram_free")
+            gpu = {"name": name, "load": None,
+                   "vram_used": (total - free) if (total and free is not None) else None,
+                   "vram_total": total, "temp": None, "power": None, "power_limit": None}
+    except Exception:  # noqa: BLE001
+        pass
+
+    total_ram, avail_ram = _mem_status()
+    try:
+        disk = shutil.disk_usage(str(ROOT))
+        disk_info = {"name": (ROOT.drive or "?"), "free": disk.free, "total": disk.total}
+    except OSError:
+        disk_info = {"name": (ROOT.drive or "?"), "free": 0, "total": 0}
+    data = {
+        "engine": engine,
+        "gpu": gpu,
+        "cpu": {"load": round(_cpu_load(), 1)},
+        "ram": {"total": total_ram, "used": max(0, total_ram - avail_ram)},
+        "disk": disk_info,
+        "ts": now,
+    }
+    with _sysmon_lock:
+        _sysmon_cache.update(t=now, data=data)
+    return data
 
 
 def comfy_unload_models() -> bool:
@@ -3637,6 +3759,8 @@ class Handler(BaseHTTPRequestHandler):
                     ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
                     return self._send(200, f.read_bytes(), ctype)
                 return self._bad("нет файла", 404)
+            if u.path == "/api/sysmon":
+                return self._json(system_monitor())
             if u.path == "/api/state":
                 return self._state()
             if u.path == "/api/net":
