@@ -517,6 +517,8 @@
 
     // ---------- ноды ComfyUI ----------
     "Ноды для анимации": "Animation nodes",
+    "Ноды анимации (SpriteChromaKey, SpriteLoopTrim)": "Animation nodes (SpriteChromaKey, SpriteLoopTrim)",
+    "ставятся в custom_nodes ComfyUI": "installed into the ComfyUI custom_nodes folder",
     "⤓ Установить ноды": "⤓ Install nodes",
     "📁 Папка custom_nodes…": "📁 custom_nodes folder…",
     "↻ Перезапустить ComfyUI": "↻ Restart ComfyUI",

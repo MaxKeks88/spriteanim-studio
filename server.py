@@ -207,7 +207,7 @@ def settings_info() -> dict:
 
 
 # ------------------------------------------------------- обновления
-APP_VERSION = "0.4.11"
+APP_VERSION = "0.4.12"
 GITHUB_REPO = "MaxKeks88/spriteanim-studio"
 UPDATE_CACHE_TTL = 600
 UPDATE_DIR = ROOT / ".cache" / "update"
@@ -2606,6 +2606,20 @@ def model_group_info(group: dict) -> dict:
         })
         if not llama and state == "ok":
             state = "partial"
+    if group["id"] == "anim":
+        # Две ноды нужны воркфлоу анимации; показываем их в наборе моделей, чтобы
+        # «Скачать недостающие» закрывал и их, а не только 33 ГБ моделей.
+        nodes_target = nodes_target_dir(fetch_paths=False)
+        nodes_ok = nodes_on_disk(nodes_target)
+        files.append({
+            "name": "Ноды анимации (SpriteChromaKey, SpriteLoopTrim)",
+            "what": "ставятся в custom_nodes ComfyUI",
+            "folder": "", "size": 0, "present": nodes_ok,
+            "found_path": str(nodes_target) if nodes_ok else "",
+            "found_size": 0, "size_hint": "≈ 20 КБ",
+        })
+        if not nodes_ok and state == "ok":
+            state = "partial"
     if group["id"] == "agent":
         target = str(agent_home())
     elif group["id"] == "voice":
@@ -2942,22 +2956,43 @@ def _install_llama() -> str:
     return f"llama.cpp: {pick['name']}"
 
 
+def _nodes_after_group() -> None:
+    """Ноды скопированы из набора моделей: пусть запущенный ComfyUI их подхватит."""
+    try:
+        install_nodes(restart=True)
+    except Exception as exc:  # noqa: BLE001 — сами ноды уже на месте
+        print(f"[nodes] после набора моделей: {type(exc).__name__}: {exc}")
+
+
 def install_models(group_id: str) -> None:
     group = next((g for g in MODEL_GROUPS if g["id"] == group_id), None)
     if group is None:
         raise RuntimeError("неизвестная группа моделей")
+    nodes_new = False
+    if group_id == "anim" and not nodes_on_disk(nodes_target_dir(fetch_paths=comfy_online())):
+        _set_progress(phase="download", message="ставлю ноды анимации",
+                      file="", done=0, total=0, speed=0.0)
+        try:
+            install_nodes(restart=False)
+            nodes_new = True
+        except Exception as exc:  # noqa: BLE001 — модели всё равно скачиваем
+            print(f"[nodes] из набора моделей: {type(exc).__name__}: {exc}")
     missing = [f for f in group["files"] if not _file_status(f)["present"]]
     if group_id == "agent" and not agent_server_path():
         missing_llama = True
     else:
         missing_llama = False
     if not missing and not missing_llama:
+        if nodes_new:
+            _nodes_after_group()
         _set_progress(active=False, message="всё уже на месте")
         return
     for item in missing:
         _download_file(item, group)
     if missing_llama:
         _install_llama()
+    if nodes_new:
+        _nodes_after_group()
 
 
 def _install_worker(group_id: str) -> None:

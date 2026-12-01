@@ -10,7 +10,7 @@ desktop/
 ├── main.py               точка входа: сервер + окно
 ├── build.py              сборка PyInstaller → dist/SpriteAnimStudio/
 ├── SpriteAnimStudio.iss  установщик Inno Setup 6
-├── version_info.txt      свойства .exe (версия 0.4.11)
+├── version_info.txt      свойства .exe (версия 0.4.12)
 ├── icon.ico              иконка окна, .exe и установщика
 ├── requirements.txt      pywebview
 ├── run.bat               запуск из исходников без консоли
