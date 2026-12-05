@@ -453,8 +453,18 @@ body.sheet-on #sheetView{display:flex}
   border:1px solid rgba(255,181,71,.65);background:rgba(255,181,71,.16);color:#ffd28a;cursor:pointer;
   transition:.15s;animation:updPulse 1.9s ease-in-out infinite}
 .upd-btn:hover{background:rgba(255,181,71,.3);border-color:#ffb547;color:#ffe3b0}
+.upd-btn:disabled{animation:none;opacity:.65;cursor:default}
 @keyframes updPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,181,71,0)}
   50%{box-shadow:0 0 0 5px rgba(255,181,71,.18)}}
+#updProg{position:fixed;top:64px;right:18px;z-index:99;width:min(320px,calc(100vw - 36px));
+  background:var(--card);border:1px solid rgba(255,181,71,.55);border-radius:12px;
+  box-shadow:0 18px 46px rgba(0,0,0,.45);padding:10px 12px;font-size:12.5px}
+#updProg[hidden]{display:none}
+.upd-prog-head{display:flex;justify-content:space-between;gap:8px;color:var(--text);font-weight:600}
+.upd-prog-head span{color:#ffd28a;flex:none}
+.upd-prog-bar{height:6px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:8px}
+.upd-prog-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffb547,#ffd28a);transition:width .2s}
+.upd-prog-note{margin-top:6px;color:var(--muted);line-height:1.4}
 .upd-state{font-size:13px;color:var(--muted);line-height:1.5}
 #setView{position:fixed;inset:0;z-index:94;background:var(--bg);display:flex;flex-direction:column}
 #setView[hidden]{display:none}
@@ -649,6 +659,12 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
       <button class="tab" data-tab="up" type="button">Апскейл</button>
       <button class="tab" data-tab="sheet" type="button">Спрайт-лист</button>
     </div>
+  </div>
+
+  <div id="updProg" hidden>
+    <div class="upd-prog-head"><b id="updProgTitle">Обновление</b><span id="updProgPct">0%</span></div>
+    <div class="upd-prog-bar"><i></i></div>
+    <div class="upd-prog-note" id="updProgNote">скачиваю…</div>
   </div>
 
   <div id="imgPage">
@@ -1389,7 +1405,7 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
     <div class="comfy-body">
       <p class="comfy-text" id="comfyText">Приложение работает поверх ComfyUI: он считает картинки,
         фон и анимацию. Запустите его — и рабочее пространство оживёт само, перезапускать
-        приложение не нужно.</p>
+        приложение не нужно. Если ComfyUI ещё не установлен, нажмите «Установить ComfyUI».</p>
       <div class="comfy-cmd" id="comfyCmdPath"></div>
       <div class="prog" id="comfyProg">
         <div class="bar"><i></i></div>
@@ -1403,6 +1419,7 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
     </div>
     <div class="dir-foot">
       <button class="chip dir-ok" id="comfyStart" type="button">▶ Запустить ComfyUI</button>
+      <button class="chip" id="comfyInstallBtn" type="button">⤓ Установить ComfyUI</button>
       <button class="chip" id="comfyPickBtn" type="button">📁 Указать программу…</button>
       <button class="chip" id="comfySkip" type="button">Продолжить без него</button>
     </div>
@@ -2129,7 +2146,11 @@ for (const tab of ['img', 'gen']) {
 
 
 /* ---------- обновления ---------- */
-const UPD = { current: '0.2.0', latest: null, available: false, asset: null, page: '', notes: '', error: '', checking: false };
+const UPD = {
+  current: '0.2.0', latest: null, available: false, asset: null, page: '',
+  notes: '', error: '', checking: false, installing: false, progress: null,
+};
+let updPoll = null;
 
 function paintUpdate() {
   const u = UPD;
@@ -2138,7 +2159,9 @@ function paintUpdate() {
   const btn = $('#updBtn');
   if (btn) {
     btn.hidden = !u.available;
-    btn.title = u.available ? `Доступно обновление ${u.latest}` : 'Обновление';
+    btn.disabled = !!u.installing;
+    btn.title = u.installing ? 'Скачиваю обновление…'
+      : (u.available ? `Доступно обновление ${u.latest}` : 'Обновление');
   }
   const st = $('#updState');
   if (st) {
@@ -2150,49 +2173,105 @@ function paintUpdate() {
     else txt = `версия ${u.current} · установлена последняя`;
     st.textContent = txt;
   }
-  if ($('#updInstall')) $('#updInstall').hidden = !u.available;
+  const ib = $('#updInstall');
+  if (ib) {
+    ib.hidden = !u.available;
+    ib.disabled = !!u.installing;
+    ib.textContent = u.installing ? 'скачиваю…' : '⤓ Скачать и установить';
+  }
   if ($('#updNotes')) {
     $('#updNotes').hidden = !u.page;
     if (u.page) $('#updNotes').href = u.page;
   }
-  if ($('#updCheck')) $('#updCheck').disabled = !!u.checking;
+  if ($('#updCheck')) $('#updCheck').disabled = !!u.checking || !!u.installing;
 }
 
-async function checkUpdate(force = false) {
-  UPD.checking = true;
-  paintUpdate();
-  try {
-    const u = await (await fetch('/api/update' + (force ? '?force=1' : ''))).json();
-    Object.assign(UPD, u, { checking: false });
-  } catch {
-    UPD.checking = false;
-    UPD.error = 'нет связи с GitHub';
-  }
-  paintUpdate();
+function updPlaceProgress() {
+  const box = $('#updProg'), btn = $('#updBtn');
+  if (!box || !btn || box.hidden) return;
+  const r = btn.getBoundingClientRect();
+  box.style.top = Math.round(r.bottom + 8) + 'px';
+  box.style.right = Math.max(10, Math.round(window.innerWidth - r.right)) + 'px';
 }
 
-$('#updBtn').onclick = () => {
-  openSettings();
-  setTimeout(() => { const c = $('#updCard'); if (c) c.scrollIntoView({ block: 'center' }); }, 250);
-};
-$('#updCheck').onclick = () => checkUpdate(true);
-$('#updInstall').onclick = async () => {
-  const btn = $('#updInstall');
-  const was = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = 'скачиваю…';
+function paintUpdateProgress() {
+  const box = $('#updProg');
+  if (!box) return;
+  const p = UPD.progress;
+  if (!UPD.installing || !p) { box.hidden = true; return; }
+  box.hidden = false;
+  const pct = p.total ? Math.min(100, Math.round(p.done / p.total * 100)) : 0;
+  const title = p.version || UPD.latest || '';
+  $('#updProgTitle').textContent = title ? 'Обновление ' + title : 'Обновление';
+  $('#updProgPct').textContent = p.phase === 'launch' || p.phase === 'done' ? '100%' : pct + '%';
+  const bar = box.querySelector('.upd-prog-bar i');
+  bar.style.width = (p.phase === 'launch' || p.phase === 'done' ? 100 : pct) + '%';
+  let note;
+  if (p.phase === 'launch') note = 'запускаю установщик…';
+  else if (p.phase === 'done') note = 'устанавливаю обновление — приложение перезапустится само';
+  else if (p.phase === 'error') note = p.error || p.message || 'не удалось скачать обновление';
+  else if (p.total) {
+    note = `${pct}% · ${fmtBytes(p.done)} из ${fmtBytes(p.total)}`
+      + (p.speed ? ` · ${fmtBytes(p.speed)}/с` : '');
+  } else note = 'скачиваю…';
+  $('#updProgNote').textContent = note;
+  updPlaceProgress();
+}
+
+async function startUpdateInstall() {
+  if (UPD.installing) return;
+  UPD.installing = true;
+  UPD.progress = { active: true, phase: 'download', version: UPD.latest, done: 0, total: 0, speed: 0 };
+  paintUpdate();
+  paintUpdateProgress();
   try {
     const r = await fetch('/api/update/install', { method: 'POST' });
     const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'не удалось скачать обновление');
-    toast(`Обновление ${j.version} скачано — установщик запущен`, 'ok');
-    btn.textContent = 'устанавливаю…';
+    if (!r.ok || j.ok === false) throw new Error(j.error || 'не удалось скачать обновление');
+    UPD.progress.version = j.version || UPD.latest;
+    toast(`Обновление ${j.version} скачивается…`, 'ok');
+    updPollProgress();
   } catch (e) {
+    UPD.installing = false;
+    UPD.progress = null;
+    paintUpdate();
+    paintUpdateProgress();
     toast('Обновление: ' + e.message, 'bad');
-    btn.disabled = false;
-    btn.textContent = was;
   }
-};
+}
+
+function updPollProgress() {
+  clearTimeout(updPoll);
+  updPoll = setTimeout(async () => {
+    let p = null;
+    try { p = await (await fetch('/api/update/progress')).json(); } catch { }
+    if (!p) {
+      // Сервер уже выключился — установщик работает, приложение вернётся само.
+      UPD.progress = { phase: 'done', version: UPD.progress && UPD.progress.version };
+      paintUpdateProgress();
+      updPollProgress();
+      return;
+    }
+    UPD.progress = p;
+    UPD.installing = !!p.active || p.phase === 'launch' || p.phase === 'done';
+    paintUpdate();
+    paintUpdateProgress();
+    if (p.active) { updPollProgress(); return; }
+    if (p.phase === 'error') {
+      UPD.installing = false;
+      paintUpdate();
+      toast('Обновление: ' + (p.error || 'ошибка загрузки'), 'bad');
+      setTimeout(() => { UPD.progress = null; paintUpdateProgress(); }, 6000);
+      return;
+    }
+    updPollProgress();
+  }, 500);
+}
+
+$('#updBtn').onclick = () => startUpdateInstall();
+$('#updCheck').onclick = () => checkUpdate(true);
+$('#updInstall').onclick = () => startUpdateInstall();
+window.addEventListener('resize', updPlaceProgress);
 
 async function openSettings() {
   $('#setView').hidden = false;
@@ -5597,6 +5676,7 @@ async function runAgent(brief) {
 
 /* ---------- ComfyUI: окно «не запущен», запуск и автоподхват ---------- */
 let comfyTimer = null;
+let comfyInstallTimer = null;
 let comfyAnnounced = 0;
 
 function comfySetAuto(on) {
@@ -5623,30 +5703,45 @@ async function comfySaveAuto(on) {
 
 function comfyShow(opts = {}) {
   const starting = !!opts.starting;
+  const installing = !!opts.installing;
   const m = $('#comfyModal');
   if (!m) return;
   m.hidden = false;
   $('#comfyErr').hidden = true;
-  $('#comfyTitle').textContent = starting ? 'ComfyUI запускается…' : 'ComfyUI не запущен';
-  $('#comfyText').textContent = starting
-    ? 'Запускаю ComfyUI в фоне. Обычно это занимает 10–40 секунд — рабочее пространство оживёт само.'
-    : 'Приложение работает поверх ComfyUI: он считает картинки, фон и анимацию. Запустите его — и рабочее пространство оживёт само, перезапускать приложение не нужно.';
+  $('#comfyTitle').textContent = installing ? 'Установка ComfyUI'
+    : (starting ? 'ComfyUI запускается…' : 'ComfyUI не запущен');
+  $('#comfyText').textContent = installing
+    ? 'Скачиваю последнюю версию ComfyUI Desktop с comfy.org. Когда загрузка закончится, откроется установщик.'
+    : (starting
+      ? 'Запускаю ComfyUI в фоне. Обычно это занимает 10–40 секунд — рабочее пространство оживёт само.'
+      : 'Приложение работает поверх ComfyUI: он считает картинки, фон и анимацию. Запустите его — и рабочее пространство оживёт само, перезапускать приложение не нужно. Если ComfyUI ещё не установлен, нажмите «Установить ComfyUI».');
   const what = S.comfyCmd || (S.comfyRemembered ? 'запомненная команда запуска ComfyUI' : '');
   $('#comfyCmdPath').textContent = what
     ? 'Программа: ' + what
-    : 'Программа запуска не найдена — укажите её кнопкой ниже.';
-  $('#comfyProg').classList.toggle('on', starting);
-  $('#comfyStart').hidden = starting;
-  $('#comfyPickBtn').hidden = starting;
-  $('#comfyStage').textContent = starting ? 'запускаю…' : '';
+    : 'Программа запуска не найдена — установите ComfyUI или укажите её кнопкой ниже.';
+  $('#comfyProg').classList.toggle('on', starting || installing);
+  $('#comfyStart').hidden = starting || installing;
+  $('#comfyInstallBtn').hidden = starting || installing;
+  $('#comfyPickBtn').hidden = starting || installing;
+  $('#comfyStart').classList.toggle('dir-ok', !!what);
+  $('#comfyInstallBtn').classList.toggle('dir-ok', !what);
+  $('#comfyStage').textContent = installing ? 'начинаю загрузку…' : (starting ? 'запускаю…' : '');
   $('#comfyTime').textContent = '';
+  $('#comfyProg').querySelector('.bar i').style.width = installing ? '0%' : '';
   comfySetAuto(S.comfyAuto);
-  if (!starting) { clearTimeout(comfyTimer); comfyTimer = null; }
+  if (!starting && !installing) {
+    clearTimeout(comfyTimer);
+    comfyTimer = null;
+    clearTimeout(comfyInstallTimer);
+    comfyInstallTimer = null;
+  }
 }
 
 function comfyHide() {
   clearTimeout(comfyTimer);
+  clearTimeout(comfyInstallTimer);
   comfyTimer = null;
+  comfyInstallTimer = null;
   const m = $('#comfyModal');
   if (m) m.hidden = true;
 }
@@ -5662,13 +5757,19 @@ function comfyOnOnline(st) {
 
 function comfyFail(msg) {
   clearTimeout(comfyTimer);
+  clearTimeout(comfyInstallTimer);
   comfyTimer = null;
+  comfyInstallTimer = null;
   $('#comfyProg').classList.remove('on');
   $('#comfyTitle').textContent = 'ComfyUI не запущен';
   $('#comfyStage').textContent = '';
   $('#comfyTime').textContent = '';
   $('#comfyStart').hidden = false;
+  $('#comfyInstallBtn').hidden = false;
   $('#comfyPickBtn').hidden = false;
+  const what = S.comfyCmd || S.comfyRemembered;
+  $('#comfyStart').classList.toggle('dir-ok', !!what);
+  $('#comfyInstallBtn').classList.toggle('dir-ok', !what);
   const err = $('#comfyErr');
   err.textContent = msg;
   err.hidden = false;
@@ -5687,6 +5788,86 @@ function comfyTick(t0) {
       if (st.comfy && st.comfy.online) { comfyOnOnline(st); return; }
     } catch { /* ждём дальше */ }
     comfyTick(t0);
+  }, 2000);
+}
+
+async function comfyInstallDesktop() {
+  try {
+    const r = await fetch('/api/setup/comfy/desktop', { method: 'POST' });
+    const j = await r.json();
+    if (!r.ok || j.ok === false) throw new Error(j.error || 'не удалось начать установку');
+  } catch (e) {
+    toast(e.message, 'bad');
+    return;
+  }
+  comfyShow({ installing: true });
+  comfyInstallTick();
+}
+
+function comfyInstallTick() {
+  clearTimeout(comfyInstallTimer);
+  comfyInstallTimer = setTimeout(async () => {
+    let p = null;
+    try { p = await (await fetch('/api/setup/progress')).json(); } catch { }
+    if (!p) { comfyInstallTick(); return; }
+    const prog = $('#comfyProg');
+    const bar = prog.querySelector('.bar i');
+    const pct = p.total ? Math.min(100, Math.round(p.done / p.total * 100)) : 0;
+    if (p.active) {
+      prog.classList.add('on');
+      bar.style.width = (p.phase === 'launch' ? 100 : pct) + '%';
+      if (p.phase === 'launch') {
+        $('#comfyStage').textContent = 'запускаю установщик…';
+        $('#comfyTime').textContent = '';
+      } else {
+        $('#comfyStage').textContent = p.total
+          ? 'скачиваю установщик — ' + pct + '% (' + fmtBytes(p.done) + ' из ' + fmtBytes(p.total) + ')'
+          : (p.message || 'скачиваю установщик…');
+        $('#comfyTime').textContent = p.speed ? fmtBytes(p.speed) + '/с' : '';
+      }
+      comfyInstallTick();
+      return;
+    }
+    prog.classList.remove('on');
+    bar.style.width = '0%';
+    $('#comfyStage').textContent = '';
+    $('#comfyTime').textContent = '';
+    if (p.phase === 'error') {
+      comfyFail(p.error || p.message || 'не удалось установить ComfyUI');
+      return;
+    }
+    if (p.phase !== 'done') { comfyFail('не удалось установить ComfyUI'); return; }
+    // Установщик уже открыт. Дальше ждём, пока ComfyUI ответит: обычно он
+    // поднимается сам после установки, но можно нажать «Запустить ComfyUI».
+    $('#comfyTitle').textContent = 'Установщик ComfyUI запущен';
+    $('#comfyText').textContent = 'Пройдите установку в окне установщика. Когда ComfyUI запустится, это окно закроется само.';
+    $('#comfyCmdPath').textContent = '';
+    $('#comfyStart').hidden = false;
+    $('#comfyInstallBtn').hidden = false;
+    $('#comfyPickBtn').hidden = false;
+    $('#comfyStart').classList.add('dir-ok');
+    $('#comfyInstallBtn').classList.remove('dir-ok');
+    toast('Установщик ComfyUI запущен', 'ok');
+    comfyWaitInstall(Date.now());
+  }, 700);
+}
+
+function comfyWaitInstall(t0) {
+  clearTimeout(comfyTimer);
+  comfyTimer = setTimeout(async () => {
+    try {
+      const st = await (await fetch('/api/state')).json();
+      if (st.comfy) {
+        S.comfyCmd = st.comfy.cmd || S.comfyCmd;
+        if (st.comfy.online) { comfyOnOnline(st); return; }
+      }
+    } catch { /* установщик ещё работает */ }
+    if (Date.now() - t0 > 20 * 60 * 1000) {
+      comfyFail('Не дождались ComfyUI после установки. Запустите его вручную — окно закроется, как только он ответит.');
+      return;
+    }
+    $('#comfyTime').textContent = 'ждём ComfyUI · ' + fmtT(Date.now() - t0);
+    comfyWaitInstall(t0);
   }, 2000);
 }
 
@@ -5729,6 +5910,7 @@ async function comfyPick() {
 }
 
 $('#comfyStart').onclick = () => comfyStartFlow();
+$('#comfyInstallBtn').onclick = () => comfyInstallDesktop();
 $('#comfyPickBtn').onclick = async () => { if (await comfyPick()) comfyShow(); };
 $('#comfySkip').onclick = comfyHide;
 $('#comfyClose').onclick = comfyHide;

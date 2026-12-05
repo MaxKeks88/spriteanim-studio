@@ -5,7 +5,7 @@
 ; поэтому не требует прав администратора и может писать .cache/output/voice рядом.
 
 #define AppName "SpriteAnim Studio"
-#define AppVersion "0.4.12"
+#define AppVersion "0.4.13"
 #define AppExe "SpriteAnimStudio.exe"
 
 [Setup]
@@ -54,7 +54,10 @@ Name: "{group}\Удалить {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
+; Обычная установка — галочка «Запустить» на последней странице.
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall
+; Тихая установка (автообновление) — страницы нет, поэтому запускаем приложение сами.
+Filename: "{app}\{#AppExe}"; Flags: nowait skipifnotsilent
 
 [InstallDelete]
 ; Старый скилл удалён в 0.4.7 — чистим его при обновлении существующей установки.

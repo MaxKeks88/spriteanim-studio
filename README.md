@@ -85,7 +85,7 @@ remembered, and the sprite-sheet editor follows the app language.
 В папке **`Install`** лежит готовый установщик:
 
 ```
-Install\SpriteAnimStudio-Setup-0.4.11.exe
+Install\SpriteAnimStudio-Setup-0.4.13.exe
 ```
 
 1. Запустите его — права администратора не нужны, ставится в профиль пользователя.
@@ -97,7 +97,7 @@ Install\SpriteAnimStudio-Setup-0.4.11.exe
 The ready-to-use installer is in the **`Install`** folder:
 
 ```
-Install\SpriteAnimStudio-Setup-0.4.11.exe
+Install\SpriteAnimStudio-Setup-0.4.13.exe
 ```
 
 1. Run it — no administrator rights are needed, it installs into your user profile.
@@ -126,29 +126,32 @@ python desktop/build.py
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" desktop\SpriteAnimStudio.iss
 ```
 
-Результат — `desktop/dist/SpriteAnimStudio-Setup-0.4.11.exe`.
+Результат — `desktop/dist/SpriteAnimStudio-Setup-0.4.13.exe`.
 
-Output: `desktop/dist/SpriteAnimStudio-Setup-0.4.11.exe`.
+Output: `desktop/dist/SpriteAnimStudio-Setup-0.4.13.exe`.
 
 ---
 
 ## Обновления / Updates
 
 Приложение при запуске проверяет последний релиз на GitHub. Если версия новее,
-рядом с «Настройки» появляется **круглая жёлтая кнопка со стрелкой**; она
-открывает **Настройки → 5. Обновление**. Там же кнопки «Проверить обновление»
-и «Скачать и установить»: приложение скачивает установщик из релиза, запускает
-его и перезапускается.
+рядом с «Настройки» появляется **круглая жёлтая кнопка со стрелкой**. Клик по ней
+сразу скачивает установщик из релиза и показывает рядом небольшой прогресс
+(проценты, мегабайты, скорость). После загрузки установщик запускается сам,
+приложение закрывается, тихо обновляется и снова открывается — заходить в
+настройки и нажимать что-то ещё не нужно. Те же кнопки остались в
+**Настройки → 5. Обновление**.
 
 Чтобы выпустить обновление: поднимите `APP_VERSION` в `server.py`, соберите
 установщик и создайте релиз с тегом `vX.Y.Z`, приложив
 `SpriteAnimStudio-Setup-X.Y.Z.exe`. Приложение читает `/releases/latest`.
 
 On startup the app checks the latest GitHub release. If a newer version exists,
-a **round yellow arrow button** appears next to Settings; it opens
-**Settings → 5. Update**. The same section has “Check for updates” and
-“Download and install”: the app downloads the installer from the release, runs
-it and restarts.
+a **round yellow arrow button** appears next to Settings. Clicking it downloads
+the release installer right away and shows a small progress panel (percent,
+megabytes, speed). The installer then starts by itself, the app closes, updates
+silently and opens again — no Settings trip and no extra clicks. The same controls
+are still available in **Settings → 5. Update**.
 
 To publish an update: bump `APP_VERSION` in `server.py`, build the installer and
 create a release tagged `vX.Y.Z` with `SpriteAnimStudio-Setup-X.Y.Z.exe`

@@ -207,7 +207,7 @@ def settings_info() -> dict:
 
 
 # ------------------------------------------------------- обновления
-APP_VERSION = "0.4.12"
+APP_VERSION = "0.4.13"
 GITHUB_REPO = "MaxKeks88/spriteanim-studio"
 UPDATE_CACHE_TTL = 600
 UPDATE_DIR = ROOT / ".cache" / "update"
@@ -270,41 +270,109 @@ def update_check(force: bool = False) -> dict:
     return result
 
 
+_update_progress: dict = {
+    "active": False, "phase": "", "version": "", "done": 0, "total": 0,
+    "speed": 0.0, "message": "", "error": "",
+}
+_update_progress_lock = threading.Lock()
+
+
+def update_progress() -> dict:
+    with _update_progress_lock:
+        return dict(_update_progress)
+
+
+def _set_update_progress(**kw) -> None:
+    with _update_progress_lock:
+        _update_progress.update(kw)
+
+
+def _update_worker(info: dict) -> None:
+    asset = info["asset"]
+    dest = UPDATE_DIR / f"SpriteAnimStudio-Setup-{info['latest']}.exe"
+    tmp = dest.with_suffix(".part")
+    try:
+        UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            total = _http_size(asset)
+        except Exception:  # noqa: BLE001 — размер придёт из GET
+            total = 0
+        done = tmp.stat().st_size if tmp.is_file() else 0
+        if total and done >= total:
+            tmp.replace(dest)
+        else:
+            headers = {"User-Agent": f"SpriteAnimStudio/{APP_VERSION}",
+                       "Accept": "*/*", "Accept-Encoding": "identity",
+                       "Connection": "close"}
+            if done:
+                headers["Range"] = f"bytes={done}-"
+            req = urllib.request.Request(asset, headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                if done and resp.status != 206:
+                    done = 0
+                    tmp.unlink(missing_ok=True)
+                if not total:
+                    total = int(resp.headers.get("Content-Length") or 0) + done
+                _set_update_progress(total=total, done=done)
+                last = time.time()
+                chunk_start = done
+                with tmp.open("ab") as fh:
+                    while True:
+                        chunk = resp.read(1 << 20)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        done += len(chunk)
+                        now = time.time()
+                        if now - last >= 0.4:
+                            _set_update_progress(
+                                done=done,
+                                speed=(done - chunk_start) / max(now - last, 0.001))
+                            last, chunk_start = now, done
+            done = tmp.stat().st_size if tmp.is_file() else 0
+            _set_update_progress(done=done, total=total or done, speed=0.0)
+            if total and done < total:
+                raise RuntimeError(f"скачано {done} из {total} байт")
+            if done < 1_000_000:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError("установщик скачался не полностью")
+            tmp.replace(dest)
+        _set_update_progress(phase="launch", message="запускаю установщик",
+                             done=total or done, total=total or done, speed=0.0)
+        subprocess.Popen(
+            [str(dest), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
+            close_fds=True,
+        )
+        _set_update_progress(active=False, phase="done",
+                             message="устанавливаю обновление",
+                             done=total or done, total=total or done, speed=0.0)
+        time.sleep(2.0)
+        shutdown_app()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[update] {type(exc).__name__}: {exc}")
+        _set_update_progress(active=False, phase="error", error=str(exc),
+                             message=str(exc), speed=0.0)
+
+
 def update_install() -> dict:
-    """Скачивает установщик последней версии и запускает его."""
+    """Начинает скачивание установщика последней версии в фоне."""
+    with _update_progress_lock:
+        if _update_progress.get("active"):
+            return {"ok": False, "error": "обновление уже скачивается"}
     info = update_check()
     if not info.get("available"):
         raise RuntimeError("обновление не найдено")
-    asset = info.get("asset")
-    if not asset:
+    if not info.get("asset"):
         raise RuntimeError("в релизе нет установщика")
-    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
-    dest = UPDATE_DIR / f"SpriteAnimStudio-Setup-{info['latest']}.exe"
-    tmp = dest.with_suffix(".part")
-    req = urllib.request.Request(asset, headers={
-        "User-Agent": f"SpriteAnimStudio/{APP_VERSION}",
-    })
-    with urllib.request.urlopen(req, timeout=180) as resp, tmp.open("wb") as fh:
-        shutil.copyfileobj(resp, fh, 1024 * 256)
-    if tmp.stat().st_size < 1_000_000:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError("установщик скачался не полностью")
-    tmp.replace(dest)
-
-    def run() -> None:
-        time.sleep(1.2)
-        try:
-            subprocess.Popen(
-                [str(dest), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
-                close_fds=True,
-            )
-        except OSError:
-            return
-        time.sleep(2.0)
-        shutdown_app()
-
-    threading.Thread(target=run, daemon=True, name="studio-update").start()
-    return {"ok": True, "version": info["latest"], "file": str(dest)}
+    with _update_progress_lock:
+        if _update_progress.get("active"):
+            return {"ok": False, "error": "обновление уже скачивается"}
+        _update_progress.update(active=True, phase="download", version=info["latest"],
+                                done=0, total=0, speed=0.0, message="начинаю",
+                                error="")
+    threading.Thread(target=_update_worker, args=(info,), daemon=True,
+                     name="studio-update").start()
+    return {"ok": True, "version": info["latest"]}
 
 
 def _check_dir(raw: str, label: str, subs: tuple = ()) -> Path:
@@ -2145,6 +2213,11 @@ MODEL_GROUPS.append({
 
 COMFY_SITE = "https://www.comfy.org/download"
 COMFY_PORTABLE_RE = r"ComfyUI_windows_portable_nvidia(?:_.*)?\.7z$"
+# Установщик Comfy Desktop с официального сайта. comfy.org сам отдаёт последнюю
+# версию (редирект на dl.todesktop.com), отдельно искать релиз не нужно.
+COMFY_DESKTOP_URL = "https://comfy.org/download/windows/nsis/x64"
+COMFY_DESKTOP_ARM_URL = "https://comfy.org/download/windows/nsis/arm64"
+COMFY_DESKTOP_DIR = CACHE_DIR / "install"
 
 
 def gb(num: float) -> float:
@@ -3087,6 +3160,73 @@ def comfy_install() -> dict:
     _set_progress(active=True, kind="comfy", group="comfy", phase="download",
                   message="начинаю", file="", done=0, total=0, speed=0.0, error="")
     threading.Thread(target=_comfy_install_worker, daemon=True).start()
+    return {"ok": True}
+
+
+def comfy_desktop_url() -> str:
+    """Ссылка на установщик Comfy Desktop под архитектуру этой Windows."""
+    arch = (os.environ.get("PROCESSOR_ARCHITECTURE") or "").upper()
+    return COMFY_DESKTOP_ARM_URL if arch == "ARM64" else COMFY_DESKTOP_URL
+
+
+def _comfy_desktop_name(url: str) -> str:
+    """Имя установщика из Content-Disposition, иначе запасное."""
+    fallback = "Comfy-Desktop-Setup.exe"
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={
+            "User-Agent": f"SpriteAnimStudio/{APP_VERSION}", "Accept": "*/*"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            cd = r.headers.get("Content-Disposition") or ""
+    except Exception:  # noqa: BLE001 — имя не критично, скачаем с запасным
+        return fallback
+    m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", cd, re.I)
+    if not m:
+        return fallback
+    name = os.path.basename(m.group(1).strip().strip('"'))
+    name = re.sub(r'[<>:"/\\|?*]', "", name).strip()
+    if not name.lower().endswith(".exe"):
+        name += ".exe"
+    return name or fallback
+
+
+def _comfy_desktop_worker() -> None:
+    try:
+        _set_progress(active=True, kind="comfy", group="comfy", phase="download",
+                      message="ищу последнюю версию ComfyUI Desktop", file="",
+                      done=0, total=0, speed=0.0, error="")
+        url = comfy_desktop_url()
+        name = _comfy_desktop_name(url)
+        dest = COMFY_DESKTOP_DIR / name
+        _set_progress(message="скачиваю ComfyUI Desktop", file=name)
+        _download(url, dest, group="comfy", name=name)
+        if dest.stat().st_size < 5_000_000:
+            dest.unlink(missing_ok=True)
+            raise RuntimeError("установщик ComfyUI скачался не полностью")
+        for old in COMFY_DESKTOP_DIR.glob("*.exe"):
+            if old != dest:
+                old.unlink(missing_ok=True)
+        _set_progress(phase="launch", message="запускаю установщик", speed=0.0)
+        if os.name == "nt":
+            os.startfile(str(dest))          # ShellExecute: сам покажет UAC
+        else:
+            subprocess.Popen([str(dest)], close_fds=True)
+        _set_progress(active=False, kind="comfy", phase="done",
+                      message="установщик ComfyUI Desktop запущен",
+                      file=name, done=0, total=0, speed=0.0)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[setup] comfy desktop: {type(exc).__name__}: {exc}")
+        _set_progress(active=False, kind="comfy", phase="error", error=str(exc),
+                      message=str(exc))
+
+
+def comfy_desktop_install() -> dict:
+    """Скачать установщик последней Comfy Desktop и открыть его."""
+    if setup_progress().get("active"):
+        return {"ok": False, "error": "уже идёт загрузка"}
+    _cancel_flag.clear()
+    _set_progress(active=True, kind="comfy", group="comfy", phase="download",
+                  message="начинаю", file="", done=0, total=0, speed=0.0, error="")
+    threading.Thread(target=_comfy_desktop_worker, daemon=True).start()
     return {"ok": True}
 
 
@@ -4278,6 +4418,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"version": APP_VERSION, "repo": GITHUB_REPO})
             if u.path == "/api/update":
                 return self._json(update_check(force=bool(q.get("force"))))
+            if u.path == "/api/update/progress":
+                return self._json(update_progress())
             if u.path == "/api/setup":
                 return self._json(setup_status())
             if u.path == "/api/setup/progress":
@@ -4429,6 +4571,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/setup/comfy/install":
                 try:
                     return self._json(comfy_install())
+                except RuntimeError as exc:
+                    return self._bad(str(exc), 422)
+            if u.path == "/api/setup/comfy/desktop":
+                try:
+                    return self._json(comfy_desktop_install())
                 except RuntimeError as exc:
                     return self._bad(str(exc), 422)
             if u.path == "/api/setup/nodes/install":
