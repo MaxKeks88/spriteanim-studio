@@ -5,7 +5,7 @@
 ; поэтому не требует прав администратора и может писать .cache/output/voice рядом.
 
 #define AppName "SpriteAnim Studio"
-#define AppVersion "0.4.16"
+#define AppVersion "0.4.17"
 #define AppExe "SpriteAnimStudio.exe"
 
 [Setup]

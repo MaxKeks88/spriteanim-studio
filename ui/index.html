@@ -876,7 +876,7 @@ body.tab-up .wrap{display:flex;flex-direction:column;height:100vh;max-width:none
             <button class="side-btn" id="bgToGen" type="button" disabled>→ В анимацию</button>
           </div>
           <div class="inline" style="margin-top:8px">
-            <button class="chip" id="bgFolder" type="button" title="Куда сохранять PNG, объекты и ZIP: выбирается один раз, дальше файлы уходят туда же">📁 Папка: не выбрана</button>
+            <button class="chip" id="bgFolder" type="button" title="Куда сохранять PNG, объекты и ZIP. По умолчанию — «Загрузки»">📁 Папка: Загрузки</button>
           </div>
           <div id="bgObjects" hidden></div>
           <div class="hint">Прозрачность настоящая (альфа-канал), без «белого фона»: такой PNG сразу годится и для генерации, и для редактора.</div>
@@ -1876,12 +1876,13 @@ async function restoreJobs() {
 }
 
 /* ---------- настройки ---------- */
-let setInfo = { output_dir: '', default_dir: '',
+let setInfo = { output_dir: '', default_dir: '', save_dir: '',
                 agent_dir: '', agent_default: '', nodes_dir: '' };
 let dirTarget = 'output_dir';
 
 const PATH_FIELDS = {
   output_dir: { input: '#setInput', def: 'default_dir', btn: 'setDefault', label: 'Папка сохранения' },
+  save_dir: { input: '', def: '', btn: '', label: 'Куда сохранять файлы' },
   agent_dir: { input: '#agentInput', def: 'agent_default', btn: 'agentDefault', label: 'Папка агента' },
   nodes_dir: { input: '', def: 'nodes_dir', btn: '', label: 'Папка custom_nodes' },
 };
@@ -1889,10 +1890,12 @@ const PATH_FIELDS = {
 function paintSettings(s) {
   setInfo = {
     output_dir: s.output_dir || '', default_dir: s.default_dir || '',
+    save_dir: s.save_dir || '',
     agent_dir: s.agent_dir || '', agent_default: s.agent_default || '',
     nodes_dir: s.nodes_dir || '',
   };
   for (const [field, cfg] of Object.entries(PATH_FIELDS)) {
+    if (!cfg.input) continue;           // nodes_dir и save_dir выбираются только кнопкой
     const el = $(cfg.input);
     if (el && el !== document.activeElement) el.value = setInfo[field] || '';
   }
@@ -2412,6 +2415,7 @@ $('#dirOk').onclick = async () => {
   try {
     await saveSettings(chosen, field);
     closeDirPicker();
+    if (field === 'save_dir') { SAVEDIR.path = setInfo.save_dir || chosen; paintSaveFolder(); }
   } catch (e) { toast(e.message, 'bad'); }
 };
 $('#setPick').onclick = () => openDirPicker('output_dir');
@@ -4705,86 +4709,32 @@ function addBgResult(out, job) {
   return url;
 }
 
-/* ---------- сохранение: папка запоминается ----------
-   В Edge/Chrome, в котором работает студия, папку выбирают один раз: дальше PNG, объекты
-   и ZIP пишутся прямо в неё, без «Сохранить как» и поиска пути каждый раз. Где нет File
-   System Access API — обычное скачивание в «Загрузки», как раньше. */
-const SAVEDIR = { dir: null, loaded: false };
+/* ---------- сохранение через сервер ----------
+   Раньше папку выбирал встроенный File System Access API. В WebView2 он не даёт
+   открыть папку («содержит системные файлы»), поэтому файл пишет наш сервер:
+   папка выбирается встроенным браузером папок, по умолчанию — «Загрузки». */
+const SAVEDIR = { path: '' };
 
-function saveDb() {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open('spriteanim-save', 1);
-    r.onupgradeneeded = () => { try { r.result.createObjectStore('kv'); } catch (e) { /* уже есть */ } };
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-async function saveDbGet(key) {
-  const db = await saveDb();
-  return new Promise((res, rej) => {
-    const q = db.transaction('kv', 'readonly').objectStore('kv').get(key);
-    q.onsuccess = () => res(q.result);
-    q.onerror = () => rej(q.error);
-  });
-}
-async function saveDbPut(key, value) {
-  const db = await saveDb();
-  return new Promise((res, rej) => {
-    const q = db.transaction('kv', 'readwrite').objectStore('kv').put(value, key);
-    q.onsuccess = () => res();
-    q.onerror = () => rej(q.error);
-  });
+function saveDirName() {
+  const raw = (SAVEDIR.path || '').replace(/[\\/]+$/, '');
+  if (!raw) return 'Загрузки';
+  return raw.split(/[\\/]/).pop() || raw;
 }
 
 function paintSaveFolder() {
   const btn = $('#bgFolder');
   if (!btn) return;
-  btn.textContent = '📁 Папка: ' + (SAVEDIR.dir ? SAVEDIR.dir.name : 'не выбрана');
-  btn.classList.toggle('on', !!SAVEDIR.dir);
+  btn.textContent = '📁 Папка: ' + saveDirName();
+  btn.title = SAVEDIR.path || 'По умолчанию — «Загрузки»';
+  btn.classList.toggle('on', !!SAVEDIR.path);
 }
 
-async function saveDir() {
-  if (!SAVEDIR.loaded) {
-    SAVEDIR.loaded = true;
-    try { SAVEDIR.dir = await saveDbGet('dir'); } catch (e) { SAVEDIR.dir = null; }
-    paintSaveFolder();
-  }
-  return SAVEDIR.dir;
-}
-
-async function saveDirPick() {
-  const dir = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
-  SAVEDIR.dir = dir;
-  SAVEDIR.loaded = true;
+async function loadSaveFolder() {
+  try {
+    const cfg = await (await fetch('/api/settings')).json();
+    SAVEDIR.path = cfg.save_dir || '';
+  } catch { /* по умолчанию «Загрузки» */ }
   paintSaveFolder();
-  try { await saveDbPut('dir', dir); } catch (e) { /* запомним хотя бы на сессию */ }
-  return dir;
-}
-
-/* Свободное имя в папке: object-01.png → object-01-2.png, чужой файл не перезаписываем. */
-async function saveFreeName(dir, name) {
-  const dot = name.lastIndexOf('.');
-  const base = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-  let target = name, n = 1;
-  for (;;) {
-    try { await dir.getFileHandle(target); } catch (e) { return target; }
-    n++;
-    target = `${base}-${n}${ext}`;
-  }
-}
-
-async function saveIntoDir(dir, name, blob) {
-  let perm = 'prompt';
-  try { perm = await dir.queryPermission({ mode: 'readwrite' }); } catch (e) { /* старый браузер */ }
-  if (perm !== 'granted') perm = await dir.requestPermission({ mode: 'readwrite' });
-  if (perm !== 'granted') throw new Error('браузер не дал доступ к папке');
-  const target = await saveFreeName(dir, name);
-  const fh = await dir.getFileHandle(target, { create: true });
-  const w = await fh.createWritable();
-  await w.write(blob);
-  await w.close();
-  return target;
 }
 
 function downloadBlob(blob, name) {
@@ -4796,14 +4746,17 @@ function downloadBlob(blob, name) {
 }
 
 async function saveBlob(blob, name) {
-  if (!window.showDirectoryPicker) { downloadBlob(blob, name); return; }
   try {
-    let dir = await saveDir();
-    if (!dir) dir = await saveDirPick();
-    const saved = await saveIntoDir(dir, name, blob);
-    toast('Сохранено: ' + saved, 'ok');
+    const q = new URLSearchParams({ name });
+    const r = await fetch('/api/save?' + q.toString(), {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+      body: blob,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
+    toast('Сохранено: ' + j.path, 'ok');
+    return j.path;
   } catch (e) {
-    if (e && e.name === 'AbortError') return;   // закрыли выбор папки — ничего не сохраняем
     downloadBlob(blob, name);
     toast('В папку не вышло (' + (e.message || e.name) + ') — скачал в «Загрузки»', 'bad');
   }
@@ -4819,15 +4772,8 @@ async function saveUrl(url, name) {
   }
 }
 
-$('#bgFolder').onclick = async () => {
-  try {
-    await saveDirPick();
-    toast('Файлы будут сохраняться в «' + SAVEDIR.dir.name + '»', 'ok');
-  } catch (e) {
-    if (e.name !== 'AbortError') toast('Папка: ' + e.message, 'bad');
-  }
-};
-saveDir().catch(() => {});   // вспомнить папку прошлой сессии
+$('#bgFolder').onclick = () => openDirPicker('save_dir');
+loadSaveFolder().catch(() => {});
 
 /* Несколько объектов: компоненты связности по альфе, каждый — отдельный PNG.
    Позиции сохраняются в objects.json, чтобы платформы можно было расставить в уровне. */

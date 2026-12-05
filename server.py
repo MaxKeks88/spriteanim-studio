@@ -52,7 +52,7 @@ def _load_settings():
     try:
         data = json.loads(SETTINGS_FILE.read_text("utf-8"))
         if isinstance(data, dict):
-            for key in ("output_dir", "agent_dir"):
+            for key in ("output_dir", "agent_dir", "save_dir"):
                 if data.get(key):
                     _settings[key] = str(data[key])
             if data.get("theme") in THEMES:
@@ -90,6 +90,44 @@ def _save_settings() -> None:
 
 def output_dir() -> Path:
     return Path(_settings.get("output_dir") or OUTPUT_DIR)
+
+
+def default_save_dir() -> Path:
+    """Куда сохранять PNG/ZIP по умолчанию: «Загрузки», иначе папка результатов."""
+    downloads = Path.home() / "Downloads"
+    return downloads if downloads.is_dir() else output_dir()
+
+
+def save_dir() -> Path:
+    raw = str(_settings.get("save_dir") or "").strip()
+    return Path(raw) if raw else default_save_dir()
+
+
+def _unique_path(folder: Path, name: str) -> Path:
+    stem = Path(name).stem or "image"
+    suffix = Path(name).suffix or ".png"
+    dest = folder / f"{stem}{suffix}"
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = folder / f"{stem}-{n}{suffix}"
+    return dest
+
+
+def save_export(name: str, blob: bytes, raw_dir: str = "") -> dict:
+    """Записать файл, скачанный/собранный в браузере, на диск через сервер."""
+    if not blob:
+        raise ValueError("пустой файл")
+    folder = _check_dir(raw_dir, "сохранения") if str(raw_dir or "").strip() else save_dir()
+    safe = re.sub(r'[<>:"/\\|?*]', "_", Path(str(name or "image.png")).name).strip()
+    if not safe or safe in (".", ".."):
+        safe = "image.png"
+    dest = _unique_path(folder, safe)
+    try:
+        dest.write_bytes(blob)
+    except OSError as exc:
+        raise RuntimeError(f"не удалось записать файл: {exc}") from exc
+    return {"ok": True, "path": str(dest), "name": dest.name}
 
 
 def sheets_dir() -> Path:
@@ -194,6 +232,7 @@ def settings_info() -> dict:
     return {
         "output_dir": str(output_dir()), "default_dir": str(OUTPUT_DIR),
         "models_dir": models_dir(),
+        "save_dir": str(save_dir()),
         "agent_dir": str(agent_home()), "agent_default": default_agent_dir(),
         "nodes_dir": str(_settings.get("nodes_dir")
                          or _settings.get("nodes_dir_auto") or ""),
@@ -208,7 +247,7 @@ def settings_info() -> dict:
 
 
 # ------------------------------------------------------- обновления
-APP_VERSION = "0.4.16"
+APP_VERSION = "0.4.17"
 GITHUB_REPO = "MaxKeks88/spriteanim-studio"
 UPDATE_CACHE_TTL = 600
 UPDATE_DIR = ROOT / ".cache" / "update"
@@ -404,6 +443,13 @@ def apply_settings(payload: dict) -> dict:
             else:
                 p = _check_dir(raw, "результатов", ("images", "background", "animation"))
                 _settings["output_dir"] = str(p)
+            changed = True
+        if "save_dir" in payload:
+            raw = str(payload.get("save_dir") or "").strip()
+            if not raw:
+                _settings.pop("save_dir", None)
+            else:
+                _settings["save_dir"] = str(_check_dir(raw, "сохранения"))
             changed = True
         if "theme" in payload:
             theme = str(payload.get("theme") or "").strip()
@@ -4450,6 +4496,18 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         try:
+            if u.path == "/api/save":
+                try:
+                    blob = self._raw_body(limit=512 * 1024 * 1024)
+                except ValueError as exc:
+                    return self._bad(str(exc), 413)
+                name = (q.get("name") or ["image.png"])[0]
+                try:
+                    return self._json(save_export(name, blob))
+                except ValueError as exc:
+                    return self._bad(str(exc), 422)
+                except RuntimeError as exc:
+                    return self._bad(str(exc), 500)
             if u.path == "/api/generate":
                 return self._generate()
             if u.path == "/api/bg":
