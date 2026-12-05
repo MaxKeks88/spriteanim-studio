@@ -5,7 +5,7 @@
 ; поэтому не требует прав администратора и может писать .cache/output/voice рядом.
 
 #define AppName "SpriteAnim Studio"
-#define AppVersion "0.4.13"
+#define AppVersion "0.4.14"
 #define AppExe "SpriteAnimStudio.exe"
 
 [Setup]
@@ -54,8 +54,9 @@ Name: "{group}\Удалить {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-; Обычная установка — галочка «Запустить» на последней странице.
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall
+; Обычная установка — галочка «Запустить» на последней странице. В silent
+; этот пункт пропускаем, иначе приложение откроется дважды (второй — ниже).
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 ; Тихая установка (автообновление) — страницы нет, поэтому запускаем приложение сами.
 Filename: "{app}\{#AppExe}"; Flags: nowait skipifnotsilent
 
