@@ -52,7 +52,7 @@ def _load_settings():
     try:
         data = json.loads(SETTINGS_FILE.read_text("utf-8"))
         if isinstance(data, dict):
-            for key in ("output_dir", "models_dir", "agent_dir"):
+            for key in ("output_dir", "agent_dir"):
                 if data.get(key):
                     _settings[key] = str(data[key])
             if data.get("theme") in THEMES:
@@ -182,7 +182,8 @@ def default_agent_dir() -> str:
 
 
 def models_dir() -> str:
-    return str(_settings.get("models_dir") or default_models_dir())
+    """Только папка, которую использует сам ComfyUI (своей настройки у нас нет)."""
+    return default_models_dir()
 
 
 THEMES = ("studio", "maker", "light")
@@ -192,7 +193,7 @@ LANGS = ("ru", "en")
 def settings_info() -> dict:
     return {
         "output_dir": str(output_dir()), "default_dir": str(OUTPUT_DIR),
-        "models_dir": models_dir(), "models_default": default_models_dir(),
+        "models_dir": models_dir(),
         "agent_dir": str(agent_home()), "agent_default": default_agent_dir(),
         "nodes_dir": str(_settings.get("nodes_dir")
                          or _settings.get("nodes_dir_auto") or ""),
@@ -207,7 +208,7 @@ def settings_info() -> dict:
 
 
 # ------------------------------------------------------- обновления
-APP_VERSION = "0.4.15"
+APP_VERSION = "0.4.16"
 GITHUB_REPO = "MaxKeks88/spriteanim-studio"
 UPDATE_CACHE_TTL = 600
 UPDATE_DIR = ROOT / ".cache" / "update"
@@ -403,13 +404,6 @@ def apply_settings(payload: dict) -> dict:
             else:
                 p = _check_dir(raw, "результатов", ("images", "background", "animation"))
                 _settings["output_dir"] = str(p)
-            changed = True
-        if "models_dir" in payload:
-            raw = str(payload.get("models_dir") or "").strip()
-            if not raw:
-                _settings.pop("models_dir", None)
-            else:
-                _settings["models_dir"] = str(_check_dir(raw, "моделей"))
             changed = True
         if "theme" in payload:
             theme = str(payload.get("theme") or "").strip()
@@ -2602,12 +2596,8 @@ def nodes_available() -> tuple[bool, str]:
 
 
 def find_model_file(folder: str, name: str) -> Path | None:
-    roots = []
-    custom = (_settings.get("models_dir") or "").strip()
-    if custom:
-        roots.append(custom)
-    roots += list(comfy_folder_paths().get(folder, []) or [])
-    for root in roots:
+    """Ищем только там, где ComfyUI сам ищет модели."""
+    for root in list(comfy_folder_paths().get(folder, []) or []):
         p = Path(root) / name
         try:
             if p.is_file():
@@ -2835,13 +2825,12 @@ def _download(url: str, dest: Path, group: str = "", name: str = "") -> Path:
 
 
 def _comfy_target(folder: str, name: str) -> Path:
-    custom = (_settings.get("models_dir") or "").strip()
-    if custom:
-        return Path(custom) / folder / name
+    """Куда скачивать: первая папка этого типа, которую видит ComfyUI."""
     roots = comfy_folder_paths().get(folder) or []
     root = next((r for r in roots if r), "")
     if not root:
-        raise RuntimeError("ComfyUI не запущен — укажите папку моделей в настройках")
+        raise RuntimeError("ComfyUI не запущен — запустите его, чтобы приложение "
+                           "увидело папку моделей")
     return Path(root) / name
 
 

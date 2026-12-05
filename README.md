@@ -66,6 +66,9 @@ remembered, and the sprite-sheet editor follows the app language.
   (галочка автозапуска — в настройках или в этом окне).
 - Модели скачиваются из **Настройки → Модели** (Qwen Image 2.1, MiniMax H3,
   агент Gemma 4 12B). Нужны свободные ~60 ГБ и видеопамять под модели.
+  Приложение сохраняет модели в папку самого ComfyUI. Если модели лежат в другой
+  папке, укажите её в настройках ComfyUI (Comfy Desktop — «папки моделей»,
+  portable — `extra_model_paths.yaml`) — приложение увидит эти пути.
 - Голосовой ввод необязателен: движок и модель (278 МБ) скачиваются из
   **Настройки → Голосовой ввод**.
 
@@ -75,6 +78,9 @@ remembered, and the sprite-sheet editor follows the app language.
   (auto-start checkbox in Settings or in that dialog).
 - Models are downloaded from **Settings → Models** (Qwen Image 2.1, MiniMax H3,
   the Gemma 4 12B agent). Expect ~60 GB of disk and enough VRAM.
+  The app saves models into ComfyUI’s own models folder. If your models live
+  elsewhere, point ComfyUI to that folder (Comfy Desktop model folders, or
+  `extra_model_paths.yaml` for portable) — the app uses ComfyUI’s paths.
 - Voice input is optional: the engine and model (278 MB) are downloaded from
   **Settings → Voice input**.
 
@@ -85,7 +91,7 @@ remembered, and the sprite-sheet editor follows the app language.
 В папке **`Install`** лежит готовый установщик:
 
 ```
-Install\SpriteAnimStudio-Setup-0.4.15.exe
+Install\SpriteAnimStudio-Setup-0.4.16.exe
 ```
 
 1. Запустите его — права администратора не нужны, ставится в профиль пользователя.
@@ -97,7 +103,7 @@ Install\SpriteAnimStudio-Setup-0.4.15.exe
 The ready-to-use installer is in the **`Install`** folder:
 
 ```
-Install\SpriteAnimStudio-Setup-0.4.15.exe
+Install\SpriteAnimStudio-Setup-0.4.16.exe
 ```
 
 1. Run it — no administrator rights are needed, it installs into your user profile.
@@ -126,9 +132,9 @@ python desktop/build.py
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" desktop\SpriteAnimStudio.iss
 ```
 
-Результат — `desktop/dist/SpriteAnimStudio-Setup-0.4.15.exe`.
+Результат — `desktop/dist/SpriteAnimStudio-Setup-0.4.16.exe`.
 
-Output: `desktop/dist/SpriteAnimStudio-Setup-0.4.15.exe`.
+Output: `desktop/dist/SpriteAnimStudio-Setup-0.4.16.exe`.
 
 ---
 
