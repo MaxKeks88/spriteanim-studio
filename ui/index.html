@@ -2186,6 +2186,19 @@ function paintUpdate() {
   if ($('#updCheck')) $('#updCheck').disabled = !!u.checking || !!u.installing;
 }
 
+async function checkUpdate(force = false) {
+  UPD.checking = true;
+  paintUpdate();
+  try {
+    const u = await (await fetch('/api/update' + (force ? '?force=1' : ''))).json();
+    Object.assign(UPD, u, { checking: false });
+  } catch {
+    UPD.checking = false;
+    UPD.error = 'нет связи с GitHub';
+  }
+  paintUpdate();
+}
+
 function updPlaceProgress() {
   const box = $('#updProg'), btn = $('#updBtn');
   if (!box || !btn || box.hidden) return;
